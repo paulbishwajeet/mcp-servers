@@ -160,6 +160,8 @@ function homeView() {
       enterkeyhint: "search", autocomplete: "off" });
     const results = el("div", { class: "list results", hidden: true });
     const recent = el("div", { class: "list recent" }, el("div", { class: "empty loading" }));
+    const badge = el("span", { class: "count", hidden: true });
+    const challengeBtn = el("button", { class: "btn", type: "button", onclick: () => push(challengeView("")) }, "🎤 Challenge", badge);
     const go = () => {
       const q = input.value.trim();
       if (!q) return;
@@ -188,8 +190,8 @@ function homeView() {
     fill(v.el,
       el("h1", { text: "🎵 KaraokeGayak" }),
       el("div", { class: "home-actions" },
-        el("button", { class: "btn", type: "button", onclick: () => push(eventsView()) }, "📅 Events"),
-        el("button", { class: "btn secondary", type: "button", onclick: () => push(eventFormView(null)) }, "＋ New event")),
+        challengeBtn,
+        el("button", { class: "btn", type: "button", onclick: () => push(eventsView()) }, "📅 Events")),
       el("form", { class: "search", onsubmit: (e) => { e.preventDefault(); go(); } },
         input, el("button", { class: "btn", type: "submit" }, "Similar")),
       results,
@@ -198,6 +200,7 @@ function homeView() {
       doneButton());
     try {
       const r = await api("/api/home");
+      if (r.challenge && r.challenge.unrated) { badge.hidden = false; badge.textContent = r.challenge.unrated; }
       fill(recent, ...(r.recent.length ? r.recent.map((s) => el("button", { type: "button",
         onclick: () => push(similarView({ seed: s.seed, url: s.url, title: s.title || s.seed })) },
         el("div", { text: s.title || s.seed || s.url })))
@@ -346,17 +349,18 @@ function renderItem(v, it) {
   const badge = adding[it.song_key] ? el("span", { class: "badge adding", text: "adding…" })
     : inCat ? (it.status ? el("span", { class: `badge ${it.status}`, text: it.status }) : null)
       : it.karaoke === "none" ? el("span", { class: "badge", text: "no karaoke track" }) : null;
+  const done = it.rated ? el("span", { class: "badge done", title: "Rated", text: "✓" }) : null;
   const why = el("div", { class: "why", hidden: true, text: it.reasons || "No ranking reasons recorded." });
   const row = el("div", { class: "item" },
     el("div", { class: "top" },
       titleLink(v, it),
-      badge),
+      done, badge),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers)].filter(Boolean).join(" · ") }),
     why,
     el("div", { class: "bottom" },
       el("div", { class: "meta" }, energyBar(it.energy), it.tempo_class ? el("span", { text: it.tempo_class }) : null),
       el("div", { class: "actions" },
-      el("button", { type: "button", class: `like${it.liked ? " on" : ""}`, "aria-label": "Like",
+      it.hideLike ? null : el("button", { type: "button", class: `like${it.liked ? " on" : ""}`, "aria-label": "Like",
         onclick: () => toggleLike(v, it) }, it.liked ? "♥" : "♡"),
       el("button", { type: "button", class: "rate", "aria-label": "Rating",
         onclick: () => openRating(v, it) }, it.my_rating ? `⭐${it.my_rating}` : "☆"),
@@ -375,6 +379,7 @@ function renderItem(v, it) {
 
 function refresh(v, it) {
   if (it.el && it.el.isConnected) it.el.replaceWith((it._render || renderItem)(v, it));
+  if (v && v.onItemChange) v.onItemChange(it);  // e.g. the challenge's progress bar
 }
 
 async function addToEvent(v, it) {
@@ -395,7 +400,8 @@ async function addToEvent(v, it) {
 // --- like ---------------------------------------------------------------------------------
 
 async function toggleLike(v, it, value) {
-  const seedKey = v.data && v.data.seed.key;
+  // A row can carry its own seed (a challenge pick: the song that suggested it).
+  const seedKey = it.seed_key || (v.data && v.data.seed && v.data.seed.key);
   if (!seedKey) return toast("Wait for the YouTube Mix to load first");
   const liked = value === undefined ? !it.liked : value;
   const before = it.liked;
@@ -404,7 +410,7 @@ async function toggleLike(v, it, value) {
   haptic();
   try {
     await api("/api/like", { method: "POST", body: { seed_key: seedKey, song_key: it.song_key, liked,
-      seed_title: v.data.seed.title, song_title: it.title } });
+      seed_title: it.seed_title || v.data.seed.title, song_title: it.title } });
     toast(liked ? "Saved ♥ ✓" : "Unliked ✓", () => toggleLike(v, it, before));
   } catch (e) { it.liked = before; refresh(v, it); fail(e); }
 }
@@ -459,7 +465,8 @@ async function saveRating(value) {
 
 async function applyRating(v, it, value, withUndo) {
   const before = it.my_rating ? parseInt(it.my_rating, 10) : null;
-  if (value === before) return;
+  // In a challenge, re-rating with the same number still counts as today's rating.
+  if (value === before && v.kind !== "challenge") return;
   haptic();
   try {
     const r = await api("/api/rating", { method: "POST", body: { song_key: it.catalog_id || it.song_key, rating: value } });
@@ -471,6 +478,7 @@ async function applyRating(v, it, value, withUndo) {
     }
     it.my_rating = r.my_rating;
     it.status = r.status;
+    if (v.kind === "challenge") it.rated = value !== null;
     refresh(v, it);
     const msg = value === null ? "Rating cleared ✓" : `⭐${value} saved ✓ · ${r.status}`;
     toast(msg, withUndo ? () => applyRating(v, it, before, false) : null);
@@ -504,6 +512,7 @@ async function addSong(v, it, fields, rating) {
       it.catalog_id = j.song_id;
       if (rating) it.my_rating = String(rating);
       it.status = rating ? (rating >= 6 ? "ready" : "practicing") : "wishlist";
+      if (v.kind === "challenge" && rating) { it.rated = true; it.group = "catalog"; }
       toast(`Added ✓ ${it.title}`);
     } else toast(`⚠️ Add failed: ${j.error || "unknown error"}`);
     refresh(v, it);
@@ -1347,6 +1356,83 @@ function renderFeedback(v) {
 }
 
 
+// --- Daily challenge ---------------------------------------------------------------------------------
+
+function challengeView(day) {
+  const v = { kind: "challenge", title: "Challenge", day, data: null };
+  v.render = () => loadChallenge(v, v.day);
+  v.onShow = () => { if (v.data) loadChallenge(v, v.data.date, true); };   // back from ↪ Similar
+  v.onItemChange = () => updateProgress(v);
+  return v;
+}
+
+async function loadChallenge(v, day, keepScroll) {
+  const y = window.scrollY;
+  if (!v.data) fill(v.el, el("h1", { text: "🎤 Challenge" }), el("div", { class: "empty loading" }));
+  let r;
+  try { r = await api(`/api/challenge?${qs({ date: day })}`); } catch (e) {
+    if (e.status !== 401) fill(v.el, el("h1", { text: "🎤 Challenge" }), el("div", { class: "notice", text: e.message }));
+    return;
+  }
+  v.data = r;
+  v.day = r.date;
+  renderChallenge(v);
+  if (keepScroll) window.scrollTo(0, y);
+}
+
+function updateProgress(v) {
+  const items = v.data.items;
+  const rated = items.filter((x) => x.rated).length;
+  v.data.progress.rated = rated;
+  if (v.bar) {
+    v.bar.querySelector(".fill").style.width = `${items.length ? (100 * rated / items.length) : 0}%`;
+    v.bar.querySelector(".label").textContent = `Rated ${rated} of ${items.length}`;
+  }
+}
+
+function renderChallenge(v) {
+  const d = v.data;
+  if (d.empty) {
+    fill(v.el, el("h1", { text: "🎤 Challenge" }),
+      el("div", { class: "notice" }, "No challenge yet. The bot sends one every morning.",
+        el("button", { class: "btn wide", type: "button", onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = "Picking songs…";
+          try { v.data = await api("/api/challenge/build", { method: "POST", body: {} }); renderChallenge(v); }
+          catch (ex) { fail(ex); e.target.disabled = false; e.target.textContent = "Build today's challenge"; }
+        } }, "Build today's challenge")),
+      doneButton());
+    return;
+  }
+  const i = d.dates.indexOf(d.date);
+  const older = i >= 0 && i + 1 < d.dates.length ? d.dates[i + 1] : "";
+  const newer = i > 0 ? d.dates[i - 1] : "";
+  const dt = new Date(`${d.date}T12:00:00`);
+  const label = dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  for (const it of d.items) {
+    it.hideLike = it.section === "catalog";   // ♥ needs a seed: only YouTube picks have one
+    it._render = renderItem;
+  }
+  const section = (name, title) => {
+    const items = d.items.filter((x) => x.section === name);
+    return [el("div", { class: "section-title", text: title }),
+      el("div", { class: "list" }, items.length ? items.map((it) => renderItem(v, it))
+        : el("div", { class: "empty", text: name === "youtube" ? "No YouTube picks today (like or rate songs 8-10 to seed them)." : "Nothing to practise." }))];
+  };
+  v.bar = el("div", { class: "progress" }, el("div", { class: "track" }, el("div", { class: "fill" })), el("span", { class: "label" }));
+  fill(v.el,
+    el("h1", { text: "🎤 Challenge" }),
+    el("div", { class: "datebar" },
+      el("button", { type: "button", class: "icon", disabled: !older, "aria-label": "Previous day", onclick: () => loadChallenge(v, older) }, "‹"),
+      el("b", { text: label }),
+      el("button", { type: "button", class: "icon", disabled: !newer, "aria-label": "Next day", onclick: () => loadChallenge(v, newer) }, "›")),
+    v.bar,
+    ...section("catalog", "Practise from your catalog"),
+    ...section("youtube", "New for you (YouTube)"),
+    d.seeds && d.seeds.length ? el("p", { class: "hint", style: "margin:8px 16px", text: `YouTube picks seeded from: ${d.seeds.join(", ")}` }) : null,
+    doneButton());
+  updateProgress(v);
+}
+
 // --- boot -------------------------------------------------------------------------------------------
 
 async function boot() {
@@ -1372,6 +1458,7 @@ async function boot() {
     const s = await api(`/api/start/${encodeURIComponent(code)}`);
     if (s.view === "similar") push(similarView({ seed: s.seed, url: s.url, title: s.seed || "YouTube link" }));
     else if (s.view === "events") push(eventsView());
+    else if (s.view === "challenge") push(challengeView(s.seed || ""));
     else if (s.view === "new_event") push(eventFormView(null));
     else if (s.view === "event") { push(eventsView()); push(eventView(s.seed)); }
     else if (s.view === "feedback") { push(eventsView()); push(feedbackView(s.seed)); }

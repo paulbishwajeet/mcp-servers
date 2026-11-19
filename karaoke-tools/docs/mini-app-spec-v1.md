@@ -164,6 +164,52 @@ The screen has two parts: **Playlist** (top, starts empty) and **Suggestions** (
 - **Finish feedback**: status → `performed`, runs `event_apply` (updates `times_performed`, `crowd_score`, `last_performed`), and the chat gets a one-line summary. Feedback can be edited later, and re-running is safe.
 - **[added] Learning from the running order:** consecutive songs that both came out Standout or Good are stored as "fits after" links, so future suggestions and Auto-order learn from real performances.
 
+## 5A. Daily challenge **[added 2026-11-19]**
+
+Every day the bot sends a short list of tracks to practise and rate, and the app has a **Challenge** tab for it.
+
+### 5A.1 Picking the songs (`challenge_build`)
+Default size: 5 from the catalog and 5 from YouTube (`catalog_count`, `youtube_count`). The same date always gives the same picks for the same data.
+
+- **Practise from your catalog:**
+  - **Pool:** unrated songs first, then songs rated 1–5. Never retired songs.
+  - **Recent songs go last:** songs challenged in the last 14 days, or sung at an event in the last 30 days, are used only when nothing else is left.
+  - **Variety:** eras are mixed, with at most 2 songs per singer.
+  - **Order:** unrated songs by singalong, then crowd score. Rated songs by lowest rating, then the oldest `rated_on`.
+  - **Short pool:** the lowest-rated ready songs (⭐6–7) fill in, marked "refresh".
+- **New for you (YouTube):**
+  - **Seeds:** 3 drawn at random, weighted towards ⭐10 > 9 > 8 plus like links, from songs you like (♥ / 👍 links) or rated 8–10. Seeds used in the last 7 days are skipped.
+  - **Candidates:** their YouTube Mixes (24-hour cache), songs outside the catalog only.
+  - **Ranking:** being in more than one seed's mix first, then mix position and like links.
+  - **Dropped:** songs challenged before, 👎'd songs, jukeboxes, and songs with no karaoke track (catalog, then the Anil Chauhan index, then a "<title> karaoke" search).
+  - **Reason:** each pick stores the seed that suggested it ("because you like X").
+- Saved to the wiki as `challenges/<YYYY-MM-DD>.json` (git-tracked, so the nightly sync backs it up).
+
+### 5A.2 Sending it (`challenge_send`)
+- **The message:** one chat message with:
+  - the header "🎤 Today's challenge (Thu 19 Nov)";
+  - **Practise from your catalog** lines (title, film/singer, "unrated" or ⭐rating, karaoke link);
+  - **New for you (YouTube)** lines (title, "because you like X", karaoke link);
+  - "Yesterday: rated 4/10, added 1 to catalog" when there was a challenge yesterday;
+  - a **🎯 Open challenge** button that opens the Challenge tab.
+- **Once a day:** it's sent once a day unless forced. While paused it isn't sent, unless forced.
+- **Schedule:** a launchd job (`com.bishpaul.karaoke-challenge`) runs it daily at the set time (default 09:00), with no LLM turn. If the Mac was asleep, launchd runs it on wake; the once-a-day guard prevents doubles.
+- **Settings:** `paused`, `catalog_count`, `youtube_count` and `time`, in `STATE_ROOT/challenge.json`. Changing the time rewrites and reloads the launchd job.
+- **Chat tools:** `challenge_send(force)`, `challenge_settings(...)`, `challenge_status()`.
+
+### 5A.3 Challenge tab
+- On Home next to search, with a badge counting unrated picks. `open_app(view="challenge")` opens it directly.
+- It shows the latest challenge, with ‹ › to step through the last 7 days.
+- **Sections:** two, **Practise from your catalog** and **New for you (YouTube)**. Rows are the Suggest Similar rows:
+  - play (inline player, karaoke first);
+  - ⭐ rating (drives status);
+  - ↪ Similar (Back returns to the challenge);
+  - ✎ Edit / Add to catalog;
+  - ⓘ Why (the pick reason).
+- **♥ Like:** only on YouTube picks, where it links the seed that suggested the song ("because you like X") to it. Catalog picks have no seed, so no ♥.
+- **Progress:** "Rated 3 of 10", and a ✓ on each row rated since the challenge day. Rating a YouTube pick runs the usual "Add to catalog?" flow (adding… badge, then the rating is applied); an added pick counts as added and, once rated, as rated.
+- **Done:** sends the usual one line, e.g. "Challenge: rated 4, added 1 to catalog".
+
 ## 6. Data
 
 | Data | Where | Change |

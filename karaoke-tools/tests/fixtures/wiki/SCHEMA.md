@@ -14,6 +14,7 @@ This file defines the data format. Any agent or tool that reads or writes this r
 | `log.md` | Append-only change log. |
 | `feedback/relations.csv` | Append-only 👍/👎 feedback on suggestion pairs: does song Y fit after/with reference X. |
 | `ranking.yaml` | Weights the `suggest` tool ranks with. Git-tracked; tune freely. |
+| `challenges/<YYYY-MM-DD>.json` | One daily practice challenge (written by karaoke-tools' `challenge_send`/`challenge_build`): `date`, `picks` (`song_key`, `title`, `section` catalog/youtube, `reason`, `seed_key`/`seed_title` for YouTube picks, `karaoke_url`, `original_url`), and the `settings` used. Never edited by hand. |
 
 ## CSV format rules
 

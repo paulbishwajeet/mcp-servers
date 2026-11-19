@@ -18,6 +18,7 @@ STATE_ROOT, FEEDBACK_MODE, APP_URL (see .env.example).
 
 import appstart
 import audio
+import challenge as challenge_mod
 import catalog
 import feedback
 import lookup
@@ -360,8 +361,40 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
     events: the events list ("show my events"). new_event: the new-event form
     ("let's plan an event"). event: one event, seed = its id (the events/ file
     name without .md). feedback: feedback for seed, or for the most recent past
-    event when seed is empty ("feedback of last event"). Returns {sent, code}."""
+    event when seed is empty ("feedback of last event"). challenge: the daily
+    practice challenge (seed = YYYY-MM-DD, default the latest). Returns {sent, code}."""
     return appstart.open_app(view, seed, url)
+
+
+# --- daily challenge ------------------------------------------------------------------------------
+
+
+@tool
+def challenge_send(force: bool = False) -> dict:
+    """Build today's practice challenge if needed (5 catalog songs to practise
+    and rate + 5 new YouTube picks based on what Neel likes, configurable) and
+    send it to his chat with a 🎯 Open challenge button. Sends once a day;
+    force=true sends again. Skipped while paused (unless force). A launchd job
+    already runs this daily, so only call it when Neel asks for the challenge."""
+    return challenge_mod.challenge_send(force)
+
+
+@tool
+def challenge_settings(paused: bool | None = None, catalog_count: int | None = None,
+                       youtube_count: int | None = None, time: str | None = None) -> dict:
+    """Change the daily challenge: paused (true/false), catalog_count and
+    youtube_count (0-15 each), time (HH:MM, 24 h; rewrites and reloads the
+    launchd job). Give only what changes. Returns the settings (and, for a new
+    time, whether the job reloaded, or the command to run)."""
+    return challenge_mod.challenge_settings(paused, catalog_count, youtube_count, time)
+
+
+@tool
+def challenge_status(date: str = "") -> dict:
+    """Today's challenge (or date=YYYY-MM-DD): the picks, which are rated or
+    added to the catalog, progress {rated, total, added}, whether it was sent,
+    and the settings."""
+    return challenge_mod.challenge_status(date)
 
 
 # --- lyrics + metadata ---------------------------------------------------------------------------

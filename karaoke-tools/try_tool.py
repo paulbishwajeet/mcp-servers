@@ -10,14 +10,20 @@ Examples:
   venv/bin/python try_tool.py karaoke_find '{"title": "Pal Pal Dil Ke Paas", "film": "Blackmail"}'
 
 Env vars (WIKI_ROOT, SEED_ROOT, MEDIA_ROOT, FFMPEG_PATH, ...) are read the
-same way as the server. Point WIKI_ROOT at a scratch copy of the wiki when
+same way as the server. Like the app server, it also reads known keys (e.g.
+the bot token) from the Hermes profile's .env (KARAOKE_APP_ENV_FILES); the
+shell's env wins. Point WIKI_ROOT at a scratch copy of the wiki when
 experimenting: write tools change files for real.
 """
 
 import json
 import sys
 
-import server
+from app.config import load_env_files
+
+load_env_files()
+
+import server  # noqa: E402
 
 
 def main() -> int:

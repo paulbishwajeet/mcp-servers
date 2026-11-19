@@ -31,7 +31,7 @@ import vocab  # noqa: E402
 import youtube  # noqa: E402
 from common import is_youtube_url, state_root, telegram_chat_id, telegram_token  # noqa: E402
 
-from . import auth, events_api, jobs, similar  # noqa: E402
+from . import auth, challenge_api, events_api, jobs, similar  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 YT_KEY_RE = re.compile(r"^yt:[A-Za-z0-9_-]{11}$")
@@ -78,6 +78,12 @@ def _plural(n: int, word: str) -> str:
 
 
 def summary(a: dict) -> str:
+    if a.get("challenge") and (a["ratings"] or a["added"]):
+        line = f"Challenge: rated {len(a['ratings'])}"
+        if a["added"]:
+            line += f", added {len(a['added'])} to catalog"
+        likes = sum(1 for v in a["likes"].values() if v)
+        return line + (f", {_plural(likes, 'like')}" if likes else "")
     parts = []
     likes = sum(1 for v in a["likes"].values() if v)
     if likes:
@@ -168,7 +174,7 @@ def start(code: str):
 
 @api.get("/home")
 def home():
-    return {"success": True, "recent": recent()}
+    return {"success": True, "recent": recent(), "challenge": challenge_api.summary()}
 
 
 @api.get("/vocab")
@@ -430,6 +436,7 @@ def close(x_app_session: str = Header(default="")):
 
 app = FastAPI(title="KaraokeGayak", docs_url=None, redoc_url=None, openapi_url=None)
 api.include_router(events_api.router)
+api.include_router(challenge_api.router)
 app.include_router(api)
 
 

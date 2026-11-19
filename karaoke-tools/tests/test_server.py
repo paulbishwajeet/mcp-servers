@@ -18,7 +18,7 @@ EXPECTED_TOOLS = sorted([
     "cleanup_job", "check_links", "playlist_list", "playlist_triage", "youtube_mix",
     "suggest", "suggest_more", "send_buttons", "feedback_tap", "set_rating",
     "relations_rekey",
-    "relations_for", "open_app",
+    "relations_for", "open_app", "challenge_send", "challenge_settings", "challenge_status",
     "lyrics_search", "lyrics_from_url", "song_lookup",
 ])
 

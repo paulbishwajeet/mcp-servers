@@ -113,6 +113,8 @@ enforces each one:
 | `events.py` | Event files for the Event Planner: parse/rewrite, summary, warnings, suggestions, auto-order, finish |
 | `app/` | The Mini App: FastAPI server (`main.py`, `auth.py`, `similar.py`, `jobs.py`) and the static front end (`static/`) |
 | `setup_menu_button.py` | Sets the bot's menu button to open the app |
+| `challenge.py` | Daily practice challenge: picking, `challenges/<date>.json`, the chat message, settings, the launchd plist |
+| `challenge_job.py` | What launchd runs daily (`send`); also `install` (write + load the job) and `plist` |
 | `launchd/com.bishpaul.karaoke-app.plist` | Keeps the app server running |
 | `migrate.py` | One-time songs.csv upgrade (adds `my_rating`, `rated_on`) |
 | `common.py` | Env config, result shape, path and URL checks |
@@ -972,6 +974,55 @@ id per app open) groups activity for the close summary.
    `venv/bin/python try_tool.py open_app '{"view": "similar", "seed": "Pal Pal Dil Ke Paas"}'`
    (with `APP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` set) and tap
    **🎵 Open**.
+
+## Daily challenge
+
+Every day the bot sends a short practice list, and the Mini App has a
+**🎤 Challenge** tab for it (spec §5A).
+
+- **Catalog picks (5):**
+  - **Pool:** unrated songs first, then ⭐1–5, never retired.
+  - **Variety:** eras mixed, at most 2 per singer.
+  - **Recent songs:** songs challenged in the last 14 days, or sung at an event in the last 30, are used only when nothing else is left.
+  - **Short pool:** filled from the lowest-rated ready songs (⭐6–7), marked "refresh".
+- **YouTube picks (5):**
+  - **Seeds:** 3 seeds drawn (weighted, fixed per day) from songs you like or rated 8–10, not used in the last 7 days.
+  - **Candidates:** their YouTube Mixes (24 h cache), outside the catalog only. Ranked by being in several seeds' mixes, mix position and like links.
+  - **Dropped:** songs challenged before, 👎'd songs, jukeboxes, and songs with no karaoke track.
+  - **Reason:** each remembers its seed ("because you like X").
+- **Saved** in the wiki as `challenges/<YYYY-MM-DD>.json` (git-tracked).
+- **The message:** sent once a day with a **🎯 Open challenge** button, plus yesterday's progress line.
+- **Challenge tab:**
+  - Suggest Similar rows: play, ⭐, ↪, ✎ / Add to catalog, ⓘ reason.
+  - ♥ only on YouTube picks (it links the seed to the song).
+  - "Rated N of M" progress, with a ✓ per rated row.
+  - ‹ › for the last 7 days, and a badge on Home.
+
+**Tools:**
+- **`challenge_send(force=false)`:** builds today's challenge if needed and sends it. Once a day; `force` sends again. Skipped while paused unless forced.
+- **`challenge_settings(paused, catalog_count, youtube_count, time)`:** pass only what changes. A new `time` rewrites and reloads the launchd job, or returns the command to run.
+- **`challenge_status(date="")`:** the picks, rated/added marks, progress, and whether today's was sent.
+
+`open_app(view="challenge")` opens the tab.
+
+**Scheduling.** A launchd job, `com.bishpaul.karaoke-challenge`, runs
+`challenge_job.py send` daily at the set time (default 09:00), so no LLM turn
+is needed. If the Mac was asleep at that time, launchd runs it on wake, and the
+once-a-day guard prevents doubles.
+
+The job copies the app server's environment from its plist (wiki, state,
+`APP_URL`, the env-file path). It reads the bot token from the profile `.env`,
+so no secret is written into the plist. Settings live in
+`STATE_ROOT/challenge.json`.
+
+```
+venv/bin/python challenge_job.py install          # write ~/Library/LaunchAgents/com.bishpaul.karaoke-challenge.plist and load it
+launchctl print gui/$(id -u)/com.bishpaul.karaoke-challenge   # check it
+launchctl kickstart gui/$(id -u)/com.bishpaul.karaoke-challenge   # test-fire now (sends only if not sent today)
+venv/bin/python try_tool.py challenge_send '{"force": true}'      # send again today, from a terminal
+```
+
+Logs: `~/.hermes/profiles/karaoke-gayak/logs/karaoke-challenge*.log`.
 
 ## Environment variables
 

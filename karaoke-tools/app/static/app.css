@@ -220,3 +220,16 @@ body.has-mini .toast { bottom: calc(env(safe-area-inset-bottom) + 96px); }
 .alts button { display: block; width: 100%; text-align: left; padding: 8px 10px; min-height: var(--tap);
   border-radius: 10px; background: var(--bg2); margin: 4px 0; font-size: 14px; }
 .alts .sub { color: var(--hint); font-size: 12px; }
+
+/* --- daily challenge --- */
+.home-actions .btn { position: relative; }
+.count { display: inline-block; min-width: 20px; height: 20px; line-height: 20px; border-radius: 10px; margin-left: 6px;
+  background: var(--danger); color: #fff; font-size: 12px; font-weight: 700; padding: 0 6px; }
+.datebar { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 16px 4px; }
+.datebar .icon { font-size: 24px; }
+.datebar .icon:disabled { opacity: .3; }
+.progress { display: flex; align-items: center; gap: 10px; margin: 4px 16px 4px; }
+.progress .track { flex: 1; height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+.progress .fill { height: 100%; width: 0; background: #2e9d4a; transition: width .3s ease; }
+.progress .label { font-size: 13px; color: var(--hint); white-space: nowrap; }
+.badge.done { background: #2e9d4a; color: #fff; }
