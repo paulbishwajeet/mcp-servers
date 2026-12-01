@@ -1,0 +1,51 @@
+# Radar settings. No secrets in here (they live in ../secrets/radar.env).
+# Relative paths are relative to RADAR_HOME (~/.hermes/profiles/radar).
+
+[paths]
+wiki = "radar-wiki"
+state = "state"
+secrets_env = "secrets/radar.env"
+reading_list = "reading-list.md"           # inside the wiki
+ideas_file = ""                            # TODO: absolute path to your article ideas backlog (.md)
+
+[collect]
+user_agent = "radar-digest/1.0 (personal feed reader; RSS and public APIs only)"
+timeout_sec = 20
+max_items_per_feed = 30
+lookback_days = 10          # ignore anything published longer ago than this
+workers = 6
+text_chars = 2000           # stored per item
+stale_after_hours = 2       # the digest collects first if the last run is older than this
+
+[score]
+shortlist_size = 20
+min_prescore = 3.0          # below this an item never reaches the judge
+window_hours_daily = 96     # Monday's digest still sees weekend items
+window_days_weekly = 7
+body_factor = 0.5           # a keyword in the text counts half as much as in the title
+positive_cap = 9.0          # stops keyword-stuffed posts from winning on volume
+cross_source_bonus = 2.0    # per extra source that has the same link or story
+cross_source_cap = 4.0
+community_min_mentions = 2  # community items need corroboration ...
+community_hn_points = 200   # ... or this many HN points ...
+community_penalty = 2.0     # ... or they lose this much
+age_penalty_per_48h = 1.0
+max_per_source = 3          # per shortlist, so one chatty feed can't fill it
+title_dup_threshold = 0.75  # word overlap that counts as the same story
+learn_step_source = 0.5     # per up/down
+learn_step_keyword = 0.25
+learn_cap = 3.0
+
+[gate]
+min_new_items = 3
+daily_budget_usd = 0.50     # spend on the radar OpenRouter key; over it you get titles only
+
+[digest]
+timezone = "America/Los_Angeles"
+max_items_daily = 5
+fulltext_top = 8            # how many shortlist items the judge reads in full
+fulltext_chars = 3000
+excerpt_chars = 600
+weekly_size = 25
+cfp_days = 30
+footer_stats = true         # the "42 collected · 17 duplicates ..." line; turn off once you trust it

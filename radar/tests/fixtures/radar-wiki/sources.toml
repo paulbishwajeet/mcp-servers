@@ -1,0 +1,288 @@
+# Radar sources. Feeds and official/public APIs only: no logins, no scraping of LinkedIn or paywalls.
+#
+# Every rss source has a `url` (best known feed URL) and/or a `home` (a page to auto-discover the
+# feed from if the url fails). Run `radar.py check` after any change: it prints OK/FAIL per source and
+# remembers discovered feeds. URLs marked "verify" are my best guess and the most likely to need fixing.
+#
+# Types: rss (RSS or Atom), hn (Hacker News via Algolia), arxiv, confs_tech (CFPs),
+#        greenhouse / lever (public job-board APIs, for the monthly hiring signal).
+# Options: weight (overrides the group's), authors (+1 when the post's author matches),
+#          title_filter / author_filter (regex; keep only matching entries), every_hours (cadence),
+#          enabled = false.
+
+[groups.practitioners]
+weight = 3.0
+[groups.labs]
+weight = 2.0
+[groups.platform]
+weight = 1.5
+[groups.research]
+weight = 1.5
+[groups.community]
+weight = 0.0          # needs corroboration: see community_* in config.toml
+[groups.cfp]
+weight = 2.0
+[groups.hiring]
+weight = 1.0
+
+# ---------------------------------------------------------------- practitioners (high weight)
+
+[[source]]
+id = "simonw"
+name = "Simon Willison"
+group = "practitioners"
+url = "https://simonwillison.net/atom/everything/"
+home = "https://simonwillison.net/"
+
+[[source]]
+id = "mitchellh"
+name = "Mitchell Hashimoto"
+group = "practitioners"
+url = "https://mitchellh.com/feed.xml"
+home = "https://mitchellh.com/writing"
+
+[[source]]
+id = "ronacher"
+name = "Armin Ronacher"
+group = "practitioners"
+url = "https://lucumr.pocoo.org/feed.atom"
+home = "https://lucumr.pocoo.org/"
+
+[[source]]
+id = "every"
+name = "Every"
+group = "practitioners"
+home = "https://every.to/source-code"            # verify: discovery only
+title_filter = "(?i)compound|agent|claude|codex|cursor|engineer|code"
+
+[[source]]
+id = "fowler"
+name = "martinfowler.com"
+group = "practitioners"
+url = "https://martinfowler.com/feed.atom"
+home = "https://martinfowler.com/"
+authors = ["Birgitta"]                           # Böckeler's posts get +1
+
+[[source]]
+id = "kentbeck"
+name = "Kent Beck (Tidy First?)"
+group = "practitioners"
+url = "https://tidyfirst.substack.com/feed"
+
+[[source]]
+id = "addyosmani"
+name = "Addy Osmani"
+group = "practitioners"
+url = "https://addyo.substack.com/feed"          # verify
+home = "https://addyosmani.com/"
+
+[[source]]
+id = "hamel"
+name = "Hamel Husain"
+group = "practitioners"
+url = "https://hamel.dev/index.xml"
+home = "https://hamel.dev/"
+
+[[source]]
+id = "eugeneyan"
+name = "Eugene Yan"
+group = "practitioners"
+url = "https://eugeneyan.com/rss/"
+home = "https://eugeneyan.com/"
+
+# ---------------------------------------------------------------- labs and tools
+
+[[source]]
+id = "anthropic-eng"
+name = "Anthropic Engineering"
+group = "labs"
+weight = 3.0
+home = "https://www.anthropic.com/engineering"   # no official feed as far as I know; see next line
+# Community-generated feed (unofficial). Uncomment if discovery fails:
+# url = "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml"
+
+[[source]]
+id = "anthropic-news"
+name = "Anthropic News"
+group = "labs"
+home = "https://www.anthropic.com/news"
+# url = "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml"
+
+[[source]]
+id = "claude-code-releases"
+name = "Claude Code releases"
+group = "labs"
+weight = 1.0                                     # frequent; only notes that hit keywords make the cut
+url = "https://github.com/anthropics/claude-code/releases.atom"
+
+[[source]]
+id = "openai"
+name = "OpenAI"
+group = "labs"
+weight = 1.0
+url = "https://openai.com/news/rss.xml"
+title_filter = "(?i)codex|agent|engineering|developer|api|harness|eval"
+
+[[source]]
+id = "codex-releases"
+name = "Codex CLI releases"
+group = "labs"
+weight = 1.0
+url = "https://github.com/openai/codex/releases.atom"
+title_filter = "^(?!.*(alpha|beta)).*$"          # skip pre-releases
+
+[[source]]
+id = "github-changelog"
+name = "GitHub Changelog"
+group = "labs"
+weight = 1.0
+url = "https://github.blog/changelog/feed/"
+
+[[source]]
+id = "cursor"
+name = "Cursor changelog"
+group = "labs"
+home = "https://cursor.com/changelog"            # verify: discovery only
+
+[[source]]
+id = "aaif"
+name = "Agentic AI Foundation"
+group = "labs"
+home = "https://aaif.io/"                        # verify: discovery only (AGENTS.md, MCP news)
+
+# ---------------------------------------------------------------- platform engineering
+
+[[source]]
+id = "cncf"
+name = "CNCF blog"
+group = "platform"
+url = "https://www.cncf.io/blog/feed/"
+
+[[source]]
+id = "platformeng"
+name = "platformengineering.org"
+group = "platform"
+home = "https://platformengineering.org/blog"    # verify: discovery only
+
+[[source]]
+id = "thenewstack"
+name = "The New Stack"
+group = "platform"
+weight = 1.0
+url = "https://thenewstack.io/feed/"
+
+[[source]]
+id = "infoq"
+name = "InfoQ"
+group = "platform"
+weight = 1.0
+url = "https://feed.infoq.com/"
+
+[[source]]
+id = "dora"
+name = "DORA"
+group = "platform"
+weight = 2.5
+home = "https://dora.dev/"                       # verify: discovery only
+
+[[source]]
+id = "pragmatic"
+name = "The Pragmatic Engineer"
+group = "platform"
+weight = 2.0
+url = "https://newsletter.pragmaticengineer.com/feed"
+
+[[source]]
+id = "latentspace"
+name = "Latent Space"
+group = "platform"
+weight = 2.0
+url = "https://www.latent.space/feed"
+
+# ---------------------------------------------------------------- research and data
+
+[[source]]
+id = "metr"
+name = "METR"
+group = "research"
+weight = 2.5
+home = "https://metr.org/blog/"                  # verify: discovery only
+
+[[source]]
+id = "arxiv-se"
+name = "arXiv cs.SE"
+group = "research"
+type = "arxiv"
+query = "cat:cs.SE AND (ti:agent OR ti:agents OR ti:agentic OR ti:LLM)"
+every_hours = 12
+
+# ---------------------------------------------------------------- community buzz (low weight)
+
+[[source]]
+id = "hn"
+name = "Hacker News"
+group = "community"
+type = "hn"
+min_points = 100
+hours = 48
+
+[[source]]
+id = "show-hn"
+name = "Show HN"
+group = "community"
+type = "hn"
+tags = "show_hn"
+min_points = 60
+hours = 48
+
+[[source]]
+id = "r-claudeai"
+name = "r/ClaudeAI"
+group = "community"
+url = "https://www.reddit.com/r/ClaudeAI/top/.rss?t=day"
+
+[[source]]
+id = "r-experienceddevs"
+name = "r/ExperiencedDevs"
+group = "community"
+url = "https://www.reddit.com/r/ExperiencedDevs/top/.rss?t=day"
+
+[[source]]
+id = "r-devops"
+name = "r/devops"
+group = "community"
+url = "https://www.reddit.com/r/devops/top/.rss?t=day"
+
+# ---------------------------------------------------------------- talks and CFPs (weekly)
+
+[[source]]
+id = "cfps"
+name = "CFPs (confs.tech)"
+group = "cfp"
+type = "confs_tech"
+topics = ["devops", "general", "data", "javascript"]
+watchlist = "QCon|DPE|Developer Productivity|PlatformCon|AI Engineer|KubeCon|LeadDev|SREcon|DevOpsDays"
+horizon_days = 60
+every_hours = 168
+
+# ---------------------------------------------------------------- hiring signal (monthly, off by default)
+# Public job-board APIs only. Put in the board names of companies you'd consider
+# (the slug in boards.greenhouse.io/<slug> or jobs.lever.co/<slug>).
+
+[[source]]
+id = "jobs-greenhouse"
+name = "Jobs (Greenhouse)"
+group = "hiring"
+type = "greenhouse"
+companies = []                                   # e.g. ["anthropic", "vercel"]
+every_hours = 720
+enabled = false
+
+[[source]]
+id = "jobs-lever"
+name = "Jobs (Lever)"
+group = "hiring"
+type = "lever"
+companies = []
+every_hours = 720
+enabled = false

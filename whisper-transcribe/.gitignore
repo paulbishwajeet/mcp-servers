@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+
+# Audio from real reels never belongs in git.
+*.wav
+
+# Optional local model cache (WHISPER_MODEL_DIR=./models).
+models/

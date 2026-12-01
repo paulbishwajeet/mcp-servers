@@ -1,0 +1,31 @@
+# Applies to every server in this repo (each may add its own .gitignore too).
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Secrets: commit the *.env.example files, never the real ones
+.env
+*.env
+!*.env.example
+
+# Media and model files never belong in git
+*.mp3
+*.wav
+*.m4a
+*.webm
+*.mp4
+
+# Editors and macOS
+.DS_Store
+.idea/
+.vscode/
+*.swp

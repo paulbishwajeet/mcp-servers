@@ -1,0 +1,11 @@
+mcp
+faster-whisper
+# onnxruntime powers faster-whisper's VAD filter (Silero VAD). 1.24+ ships no
+# macOS x86_64 wheels, so on an Intel Mac pip would try (and fail) to build it
+# from source. 1.23.2 is the last release with Intel Mac wheels (Python
+# 3.10-3.13), which is also why this venv uses Python 3.12.
+onnxruntime==1.23.2
+# faster-whisper 1.2.1 (latest) calls av.open(..., metadata_errors="ignore"),
+# which PyAV 19 removed ("unexpected keyword argument 'metadata_errors'").
+# Drop this cap once a faster-whisper release supports av 19.
+av<19
