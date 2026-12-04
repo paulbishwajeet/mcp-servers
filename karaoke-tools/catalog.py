@@ -436,6 +436,12 @@ def catalog_upsert(row: dict) -> dict:
                     new_row = next(r for r in load_songs() if r["song_id"] == new_row["song_id"])
             except Exception as e:  # feedback bookkeeping must not fail the add
                 log(f"[catalog_upsert] feedback hook failed: {e!r}")
+            try:  # ... and its place in any collection (yt:<id> -> song_id)
+                import collections_store
+                if collections_store.on_song_added(new_row):
+                    warnings.append(f"Collections now point at {new_row['song_id']}.")
+            except Exception as e:
+                log(f"[catalog_upsert] collections hook failed: {e!r}")
         return ok(action=action, song_id=new_row["song_id"], changed=changed, row=new_row,
                   warnings=warnings)
 
@@ -540,6 +546,22 @@ def _event_files() -> list[Path]:
                   if not p.name.startswith("_") and p.is_file() and not p.is_symlink())
 
 
+def _collection_stats() -> dict:
+    """Counts for catalog_stats (read-only; empty before the first run)."""
+    import collections_store
+    try:
+        if not wiki_path(collections_store.INDEX_REL).exists():
+            return {"collections": 0, "archived": 0, "songs_saved": 0, "by_collection": {}}
+        rows = collections_store.summaries()
+    except Exception as e:
+        log(f"[catalog_stats] collections unreadable: {e!r}")
+        return {"error": str(e)[:200]}
+    return {"collections": sum(1 for c in rows if not c["archived"]),
+            "archived": sum(1 for c in rows if c["archived"]),
+            "songs_saved": len(collections_store.memberships(include_archived=True)),
+            "by_collection": {f"{c['emoji']} {c['name']}".strip(): c["count"] for c in rows}}
+
+
 def catalog_stats() -> dict:
     with _lock:
         rows = load_songs()
@@ -568,6 +590,7 @@ def catalog_stats() -> dict:
             "missing_lyrics_ids": missing_lyrics[:30],
             "missing_links": len(missing_links),
             "missing_links_ids": missing_links[:30],
+            "collections": _collection_stats(),
         }
 
         readme_updated = False

@@ -74,8 +74,18 @@
       this.state = "idle";
     }
 
-    play(url) {
+    // opts.reuse: keep the current (playing) player and just load the next
+    // video into it. Used by Play all, so iOS keeps playing without a new tap.
+    play(url, opts = {}) {
       const id = videoId(url);
+      if (opts.reuse && id && this.player && this.player.loadVideo && this.state === "ready" && !this.d.cache.has(id)) {
+        try {
+          this.videoId = id;
+          this.retried = false;
+          this.player.loadVideo(id);
+          return this.state;
+        } catch (_) { /* remount below */ }
+      }
       this.stop();
       const tok = ++this.token;
       this.videoId = id;
@@ -137,6 +147,10 @@
       try { this.player && this.player.pauseVideo && this.player.pauseVideo(); } catch (_) { /* not ready */ }
     }
 
+    resume() {
+      try { this.player && this.player.playVideo && this.player.playVideo(); } catch (_) { /* not ready */ }
+    }
+
     stop() {
       this.token++;
       this._clearTimer();
@@ -168,6 +182,66 @@
     }
   }
 
+  /* Play all: a collection played in order. items: [{key, url, ...}];
+     isBlocked(videoId) says a video is known not to play embedded. Songs with
+     no video, or that can't be embedded, are skipped (and listed in .skipped,
+     so the list can show them as "open in YouTube"). */
+  class PlayQueue {
+    constructor(items, isBlocked) {
+      this.items = (items || []).slice();
+      this.isBlocked = isBlocked || (() => false);
+      this.index = -1;
+      this.skipped = new Set();
+    }
+
+    playable(i) {
+      const it = this.items[i];
+      if (!it || this.skipped.has(it.key)) return false;
+      const id = videoId(it.url);
+      return !!id && !this.isBlocked(id);
+    }
+
+    _seek(from, step) {
+      for (let i = from; i >= 0 && i < this.items.length; i += step) {
+        if (this.playable(i)) return i;
+        this.skipped.add(this.items[i].key);
+      }
+      return -1;
+    }
+
+    _go(i) {
+      if (i < 0) return null;
+      this.index = i;
+      return this.items[i];
+    }
+
+    start(i = 0) { return this._go(this._seek(i, 1)); }
+    next() { return this._go(this._seek(this.index + 1, 1)); }   // null at the end (stays on the last)
+    prev() { return this.index > 0 ? this._go(this._seek(this.index - 1, -1)) : null; }
+
+    jump(key) {
+      const i = this.items.findIndex((x) => x.key === key);
+      if (i < 0) return null;
+      if (!this.playable(i)) { this.skipped.add(key); return null; }
+      return this._go(i);
+    }
+
+    // Found out at play time (player error / oEmbed): skip it from now on.
+    markBlocked(key) { this.skipped.add(key); }
+    current() { return this.index >= 0 ? this.items[this.index] : null; }
+    position() { return { at: this.index + 1, of: this.items.length }; }
+
+    get hasNext() {
+      for (let i = this.index + 1; i < this.items.length; i++) if (this.playable(i)) return true;
+      return false;
+    }
+
+    get hasPrev() {
+      for (let i = this.index - 1; i >= 0; i--) if (this.playable(i)) return true;
+      return false;
+    }
+  }
+
   // The embed iframe: our own element so referrerpolicy and allow are set before
   // it loads (the IFrame API then attaches to it).
   function embedSrc(id, host, origin) {
@@ -176,7 +250,7 @@
   }
 
   const api = { BLOCK_CODES, REFERRER_CODE, READY_TIMEOUT_MS, HOSTS, videoId, EmbedCache, HostStore,
-    PlayerController, embedSrc };
+    PlayerController, PlayQueue, embedSrc };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KGPlayer = api;
 })(typeof window !== "undefined" ? window : globalThis);

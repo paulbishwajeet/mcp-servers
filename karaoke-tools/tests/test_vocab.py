@@ -121,3 +121,16 @@ def test_relation_columns_and_values_match_schema():
 def test_new_files_in_schema_file_table():
     files = section("Files")
     assert "`feedback/relations.csv`" in files and "`ranking.yaml`" in files
+
+
+def test_collection_files_match_schema():
+    sec = section("`collections/` files")
+    m = re.search(r"`collections/index.csv` columns: `([^`]*)`", sec)
+    assert [c.strip() for c in m.group(1).split(",")] == vocab.COLLECTION_COLUMNS
+    m = re.search(r"`collections/items.csv` columns: `([^`]*)`", sec)
+    assert [c.strip() for c in m.group(1).split(",")] == vocab.COLLECTION_ITEM_COLUMNS
+    added = re.search(r"`added_from` is one of (.*?)\.\n", sec).group(1)
+    assert re.findall(r"`([^`]+)`", added) == vocab.COLLECTION_ADDED_FROM
+    files = section("Files")
+    assert "`collections/index.csv`" in files and "`collections/items.csv`" in files
+    assert vocab.COLLECTION_NUMERIC <= set(vocab.COLLECTION_COLUMNS) | set(vocab.COLLECTION_ITEM_COLUMNS)

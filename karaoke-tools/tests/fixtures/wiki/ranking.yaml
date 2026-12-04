@@ -23,6 +23,9 @@ relation: {cap: 6, half_life_days: 180}
 # ♥ like links between a song and the seed (Mini App ♥, older 👍 rows). Used
 # both ways for similarity ("A is like B" = "B is like A"), directed for "after".
 like_link: 3
+# Songs saved in at least one collection (Mini App 📁, collection_add): saving a
+# song is a positive signal. Also used for Event Planner suggestions. 0 turns it off.
+in_collection: 1
 down_penalty: -1
 # ⭐ my_rating bands (1-10).
 rating: {"9-10": 3, "7-8": 2, "5-6": 0, "3-4": -1, "1-2": -3}

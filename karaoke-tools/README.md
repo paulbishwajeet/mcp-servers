@@ -36,6 +36,7 @@ files only: CSV, text and Markdown, with no database and no audio.
 | `index/anilchauhan.csv` | Cached video list of the Anil Chauhan Karaoke channel |
 | `log.md` | Append-only change log |
 | `feedback/relations.csv` | 👍/👎 feedback on suggestion pairs (append-only) |
+| `collections/index.csv`, `collections/items.csv` | Named song collections ("🚗 Road trip", "📚 To learn") and their songs |
 | `ranking.yaml` | Weights for `suggest` (git-tracked, tune freely) |
 | `README.md` | Overview, with a "Quick stats" block that `catalog_stats` keeps current |
 
@@ -111,7 +112,8 @@ enforces each one:
 | `locks.py` | One lock for every wiki/state write, across threads and processes (`fcntl.flock` on `STATE_ROOT/wiki.lock`), so the agent and the app never lose each other's writes |
 | `appstart.py` | `open_app`: start codes and the 🎵 Open button |
 | `events.py` | Event files for the Event Planner: parse/rewrite, summary, warnings, suggestions, auto-order, finish |
-| `app/` | The Mini App: FastAPI server (`main.py`, `auth.py`, `similar.py`, `jobs.py`) and the static front end (`static/`) |
+| `collections_store.py` | Collections: `collections/*.csv`, fuzzy names, re-keying outside songs, Turn into event, the `collection_*` tools |
+| `app/` | The Mini App: FastAPI server (`main.py`, `auth.py`, `similar.py`, `jobs.py`, `events_api.py`, `challenge_api.py`, `collections_api.py`, `add_job.py`) and the static front end (`static/`) |
 | `setup_menu_button.py` | Sets the bot's menu button to open the app |
 | `challenge.py` | Daily practice challenge: picking, `challenges/<date>.json`, the chat message, settings, the launchd plist |
 | `challenge_job.py` | What launchd runs daily (`send`); also `install` (write + load the job) and `plist` |
@@ -687,14 +689,15 @@ into the ranking:
 | `tempo_or_energy_within_1` | `1` | same tempo_class, or energy within 1 |
 | `same_mood` | `1` | a mood in common |
 | `like_link` | `3` | the reference and the song are liked together (♥ in the Mini App; older 👍 rows count too). The latest like/unlike row for the pair wins; used both ways ("A is like B" = "B is like A"), except in `after` mode |
+| `in_collection` | `1` | the song is saved in at least one (non-archived) collection: saving a song is a positive signal. Also used for Event Planner suggestions; `0` turns it off |
 | `down_penalty` | `-1` | per older 👎 row for the pair, × 0.5^(age_days / half_life_days) |
 | `relation` | `{cap: 6, half_life_days: 180}` | the 👎 penalty fades with this half-life and is capped at −cap |
 | `rating` | `{"9-10": 3, "7-8": 2, "5-6": 0, "3-4": -1, "1-2": -3}` | by `my_rating` |
 | `max_per_singer` | `3` | catalog songs per singer per list (0 = no cap) |
 | `exclude_rating_at_or_below_in_plans` | `2` | plans drop songs rated this low |
 
-`reasons` names the parts that applied, for example `mix #2 · both · ready ·
-⭐9 · ♥ liked · 👎×1`.
+`reasons` names the parts that applied, for example `📁 saved · mix #2 · both ·
+ready · ⭐9 · ♥ liked · 👎×1`.
 
 **Karaoke tracks for outside songs.** Each outside song on a page gets its
 karaoke track: from the mix when it had one, else `karaoke_find` (Anil Chauhan
@@ -888,9 +891,14 @@ chat agent (Hermes) ── open_app ──▶ "Similar to X  [🎵 Open]"  (web_
     bullet lists, and keeps everything else the agent wrote. Performed events
     accept only feedback changes. New front-matter keys and the `Skipped` /
     `Comment` columns are documented in SCHEMA.md.
+- **Collections** (spec §5B): see [Collections](#collections) below. Every
+  song row in every view has a **📁** (filled when the song is in a
+  collection); Similar and Challenge rows also show a small 📁 badge with the
+  collections' emoji.
 - **Done** (and, best effort, hiding the app) sends one line to the chat,
-  e.g. *Saved 4 likes, 2 ratings, 1 song added (similar to Pal Pal Dil Ke
-  Paas)*. Only what's new since the last summary; nothing saved, no message.
+  e.g. *Saved 4 likes, 2 ratings, 1 song added, 3 songs saved to collections
+  (similar to Pal Pal Dil Ke Paas)*. Only what's new since the last summary;
+  nothing saved, no message.
 
 ### API
 
@@ -925,6 +933,11 @@ id per app open) groups activity for the close summary.
 | `GET /events/{id}/ideas?page=` | YouTube ideas (waits up to 20 s while the mixes load) |
 | `POST /events/{id}/create` | status planned + one chat line |
 | `PUT /events/{id}/feedback` · `POST /events/{id}/finish` | autosave outcome/comment/skipped/requests/notes · finish (event_apply, links, wishlist, one chat line) |
+| `GET /collections` · `POST /collections` · `PUT /collections/order` | every collection with count and duration, plus `membership` (song key → collection ids) · new `{name, emoji}` · tab order `{ids}` |
+| `GET /collections/{id}?sort=my\|rating\|energy\|recent` · `PUT /collections/{id}` · `DELETE /collections/{id}` | the songs · rename / emoji / archive `{fields}` · delete the list (never the songs) |
+| `POST /collections/{id}/items` · `DELETE /collections/{id}/items/{key}` | save `{song_key, added_from, title, film, karaoke_url, video_url}` (an outside song also starts its catalog add → `job_id`) · remove (returns the row, for Undo) |
+| `PUT /collections/{id}/items/{key}/note` · `PUT /collections/{id}/order` | note `{note}` · reorder `{keys}` |
+| `POST /collections/{id}/event` · `GET /collections/{id}/text` | Turn into event (a new draft, same order) → `event_id` · numbered list with karaoke links |
 
 ### Setup
 
@@ -1024,6 +1037,74 @@ venv/bin/python try_tool.py challenge_send '{"force": true}'      # send again t
 
 Logs: `~/.hermes/profiles/karaoke-gayak/logs/karaoke-challenge*.log`.
 
+## Collections
+
+Named, open-ended song lists: "🎤 Next event", "🚗 Road trip", "📚 To learn",
+"🌧️ Rainy evening". Unlike events, no date and no feedback; they just keep
+growing. Spec §5B.
+
+- **Files** (SCHEMA.md): `collections/index.csv` (`collection_id, name, emoji,
+  description, created_on, sort_order, archived`) and `collections/items.csv`
+  (`collection_id, song_key, position, note, added_on, added_from`). Keys are
+  catalog `song_id`s. Every write takes the shared lock, replaces the file
+  atomically and adds a line to `log.md`. The three defaults are created the
+  first time the files are needed (never again, even if you delete them all).
+- **Outside songs** are added to the catalog automatically. Saving a YouTube
+  song that isn't in the catalog stores it at once as `yt:<video id>` and starts
+  the usual "Add to catalog" job with status `wishlist` (from the chat, in a
+  background process: `python -m app.add_job`). When the job finishes, the entry
+  switches to the new `song_id`, like relations and event playlists. The
+  `catalog_upsert` hook does the same when the agent adds that link itself.
+  While it's pending, the title and links live in `STATE_ROOT/collection_pending.json`.
+- **📁 Save** on every row (Similar incl. the 🎯 row, Challenge, Event Planner
+  suggestions, ideas and playlist, Event Feedback, Collections): a sheet with
+  every collection as a tick box, saving on every tap with *Saved to Road trip ✓ ·
+  Undo*, and **＋ New collection** (name + emoji picker) at the bottom, which
+  also saves the song into it. An outside song shows "adding…" while its
+  catalog job runs.
+- **Collections tab** (Home, next to Challenge): emoji, name, song count, total
+  time (≈ when some songs have no duration); drag ≡ to reorder; ＋ New
+  collection; archived ones in a folded section.
+- **A collection:** the usual rows (play, ⭐, ↪ Similar with Back, ✎, 📁) with
+  ≡ drag to reorder, ✕ or swipe ← to remove (Undo puts it back in place), a
+  short note per song (tap to edit), and sorting by my order / rating / energy
+  / recently added.
+  - **▶ Play all** plays the songs in order in the in-app player and moves to
+    the next when one ends. Videos that can't be embedded are skipped and
+    marked "Skipped · ↗ open in YouTube". The mini bar (▾) has ⏮ ⏯ ⏭ while you
+    browse. The queue logic is `KGPlayer.PlayQueue` in `player.js`.
+  - **📅 Turn into event** creates an Event Planner draft named after the
+    collection, dated a week ahead (change it in ✎ Details), with these songs
+    as the playlist in the same order, and opens it. The collection is unchanged.
+  - **📋 Copy as text** / **↗ Share** (Telegram's share picker): a numbered list
+    with karaoke links and notes.
+  - **✎ Edit** (name, emoji), **🗄 Archive** (hidden from the save sheet, songs
+    kept), **🗑 Delete** (after a confirmation; removes only the list).
+- **Ranking:** `in_collection: 1` in `ranking.yaml` (see above).
+- **`catalog_stats`** includes `collections: {collections, archived,
+  songs_saved, by_collection}`.
+
+**Tools:**
+- **`collection_list()`:** every collection with id, emoji, count, total time, archived.
+- **`collection_show(name)`:** the songs in order with notes, plus `text` (the
+  numbered list with karaoke links, ready to send).
+- **`collection_add(name, song)`:** `song` is a catalog title (fuzzy), a
+  `song_id`, or a YouTube link (outside songs: see above). A title several
+  songs share, or with no clear match, returns `ambiguous`/`not_found` with
+  candidates; retired songs are ignored.
+- **`collection_remove(name, song)`:** title, `song_id` or link; the song stays in the catalog.
+- **`collection_create(name, emoji="")`**, **`collection_rename(old, new, emoji="")`**.
+- Names are fuzzy: "roadtrip", "road trip", "🚗" → 🚗 Road trip. When unsure
+  (e.g. "road" with 🚗 Road trip and 🛣️ Road songs) the tool returns
+  `error_code: ambiguous` with the candidates and doesn't guess.
+- **`open_app(view="collection", seed=<id or name>)`** opens one collection;
+  `view="collections"` the tab.
+
+```
+venv/bin/python try_tool.py collection_add '{"name": "road trip", "song": "Pal Pal Dil Ke Paas"}'
+venv/bin/python try_tool.py collection_show '{"name": "road trip"}'
+```
+
 ## Environment variables
 
 See `.env.example`. Hermes sets these in the `env:` block of `config.yaml`;
@@ -1095,7 +1176,7 @@ Apple Silicon you can drop the pins.
 venv/bin/python -m pytest
 ```
 
-312 tests, no network: requests and yt-dlp are patched to fail loudly. Each
+443 tests (plus the player's Node tests), no network: requests and yt-dlp are patched to fail loudly. Each
 test runs against a fresh temp copy of `tests/fixtures/wiki/`, which is a copy
 of the real `SCHEMA.md` and the empty skeleton. The tests cover:
 
@@ -1120,6 +1201,16 @@ of the real `SCHEMA.md` and the empty skeleton. The tests cover:
   (index, search, none, cache), the one-line close summary, and that no code
   calls getUpdates or setWebhook.
 - **Lock (`test_locks.py`):** two processes adding songs at once lose nothing.
+- **Collections (`test_collections.py`):** CSV format and the shared lock,
+  seeding the defaults once, create / rename / archive / delete (songs.csv
+  byte-for-byte untouched), add / remove / reorder / note / Undo position, one
+  song in several collections, outside save → add job → `yt:` re-keyed to the
+  `song_id` (app, chat and agent paths), fuzzy names and the ambiguous case,
+  the 401 guard on every collections endpoint, Turn into event order, the chat
+  tools, the `in_collection` weight and `catalog_stats`.
+- **Player (`tests/js/player.test.js`, run by `test_player_js.py`):** embed
+  fallbacks, and Play all: advancing, skipping songs with no video or that
+  can't be embedded, loading the next song into the same player.
 - **MCP:** a protocol round trip over stdio with launchd's minimal PATH.
 
 **When SCHEMA.md changes:** copy it to `tests/fixtures/wiki/SCHEMA.md` and run

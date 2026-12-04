@@ -32,6 +32,7 @@ DEFAULT_WEIGHTS = {
     "same_mood": 1,
     "relation": {"cap": 6, "half_life_days": 180},
     "like_link": 3,
+    "in_collection": 1,
     "down_penalty": -1,
     "rating": {"9-10": 3, "7-8": 2, "5-6": 0, "3-4": -1, "1-2": -3},
     "max_per_singer": 3,
@@ -227,8 +228,11 @@ RELATION_WORD = {"like": "with this", "after": "after this", "next": "for this a
 
 def score_candidate(c: dict, row: dict | None, W: dict, ref_keys: list[str], ref_rows: list[dict],
                     qf: dict | None, rel_rows: list[dict], request_type: str,
-                    today: date | None = None) -> tuple[float, list[str]]:
+                    today: date | None = None, saved: set | None = None) -> tuple[float, list[str]]:
     pts, why = 0.0, []
+    if saved and W.get("in_collection") and (c["key"] in saved or (row and row["song_id"] in saved)):
+        pts += W["in_collection"]
+        why.append("📁 saved")
     if c.get("mix_rank"):
         r = c["mix_rank"]
         mp = W["mix_position"]
@@ -342,6 +346,8 @@ def rank(mode: str, refs: list[dict], urls: list[str], query: str, exclude: list
                                      "title": row["title"], "sources": set(), "mixes": set()}
 
     excl_keys = {e.strip() for e in exclude if e and e.strip()}
+    import collections_store
+    saved = collections_store.saved_keys()
     excl_titles = {_norm(e) for e in exclude if e} | {_norm(r["title"]) for r in refs}
     out = {"catalog": [], "outside": []}
     for key, c in cands.items():
@@ -355,7 +361,7 @@ def rank(mode: str, refs: list[dict], urls: list[str], query: str, exclude: list
                 int(row["my_rating"]) <= W["exclude_rating_at_or_below_in_plans"]:
             continue
         score, why = score_candidate(c, row, W, ref_keys, ref_rows, qf, rel_rows,
-                                     "next" if mode == "next" else mode)
+                                     "next" if mode == "next" else mode, saved=saved)
         out[c["group"]].append((score, c.get("mix_rank") or 999, title.lower(), c, row, why))
     for g in out:
         out[g].sort(key=lambda x: (-x[0], x[1], x[2]))

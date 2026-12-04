@@ -38,13 +38,50 @@
         <button type="button" id="player-open-big" class="btn big">▶ Open in YouTube</button>
       </div>
       <div class="player-foot">
+        <div class="q-ctl" id="q-full">
+          <button type="button" class="icon q-prev" aria-label="Previous song">⏮</button>
+          <button type="button" class="icon q-toggle" aria-label="Pause or play">⏸</button>
+          <button type="button" class="icon q-next" aria-label="Next song">⏭</button>
+          <span class="q-pos"></span>
+        </div>
         <button type="button" id="player-open" class="btn secondary">↗ Open in YouTube</button>
       </div>
       <div class="mini-ctl">
         <div id="mini-title" class="mini-title"></div>
+        <div class="q-ctl">
+          <button type="button" class="icon q-prev" aria-label="Previous song">⏮</button>
+          <button type="button" class="icon q-toggle" aria-label="Pause or play">⏸</button>
+          <button type="button" class="icon q-next" aria-label="Next song">⏭</button>
+        </div>
         <button type="button" id="mini-expand" class="icon" title="Open the player" aria-label="Open the player">⤢</button>
         <button type="button" id="mini-close" class="icon" title="Stop" aria-label="Stop">✕</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 📁 save to collections -->
+  <div id="collect" class="sheet-wrap" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <b id="collect-title">Save to collection</b>
+        <span class="grow"></span>
+        <button type="button" id="collect-close" class="icon" aria-label="Close">✕</button>
+      </div>
+      <div id="collect-sub" class="hint"></div>
+      <div id="collect-list" class="ck-list"></div>
+      <div id="collect-new"></div>
+    </div>
+  </div>
+
+  <!-- new / edit collection -->
+  <div id="coll-edit" class="sheet-wrap" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <b id="coll-edit-title">New collection</b>
+        <span class="grow"></span>
+        <button type="button" id="coll-edit-close" class="icon" aria-label="Close">✕</button>
+      </div>
+      <div id="coll-edit-body"></div>
     </div>
   </div>
 

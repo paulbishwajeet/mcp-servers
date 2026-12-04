@@ -124,12 +124,12 @@ function updateChrome() {
 }
 
 function playerFull() { return !$("player").hidden && !$("player").classList.contains("mini"); }
-function overlayOpen() { return playerFull() || !$("rating").hidden || !$("edit").hidden; }
+const SHEETS = ["rating", "edit", "collect", "coll-edit"];
+function overlayOpen() { return playerFull() || SHEETS.some((id) => !$(id).hidden); }
 
 function onBack() {
   if (playerFull()) return closePlayer();
-  if (!$("rating").hidden) return closeSheet("rating");
-  if (!$("edit").hidden) return closeSheet("edit");
+  for (const id of ["coll-edit", "rating", "edit", "collect"]) if (!$(id).hidden) return closeSheet(id);
   pop();
 }
 
@@ -191,6 +191,7 @@ function homeView() {
       el("h1", { text: "🎵 KaraokeGayak" }),
       el("div", { class: "home-actions" },
         challengeBtn,
+        el("button", { class: "btn", type: "button", onclick: () => push(collectionsView()) }, "📁 Collections"),
         el("button", { class: "btn", type: "button", onclick: () => push(eventsView()) }, "📅 Events")),
       el("form", { class: "search", onsubmit: (e) => { e.preventDefault(); go(); } },
         input, el("button", { class: "btn", type: "submit" }, "Similar")),
@@ -275,7 +276,7 @@ function pinnedRow(v, p) {
     onclick: () => reseed(v, a.song_id, a.title) }, a.title, el("span", { class: "sub", text: ` ${[a.film, a.year].filter(Boolean).join(" · ")}` }))));
   const row = el("div", { class: "item pinned" },
     el("div", { class: "pin", text: "🎯 Your song" }),
-    el("div", { class: "top" }, primaryUrl(p) ? titleLink(v, p) : el("div", { class: "title", text: p.title }), badge),
+    el("div", { class: "top" }, primaryUrl(p) ? titleLink(v, p) : el("div", { class: "title", text: p.title }), collBadge(p), badge),
     el("div", { class: "sub", text: [p.film, p.year, singers(p.singers)].filter(Boolean).join(" · ") }),
     p.karaoke === "none" ? el("div", { class: "nokaraoke" },
       el("span", { class: "badge warn", text: "No karaoke track found" }),
@@ -289,6 +290,7 @@ function pinnedRow(v, p) {
           p.my_rating ? `⭐${p.my_rating}` : "☆") : null,
         p.song_key || inCat ? el("button", { type: "button", title: inCat ? "Edit" : "Add to catalog", "aria-label": "Edit",
           onclick: () => openEdit(v, p) }, "✎") : null,
+        p.song_key || inCat ? saveButton(v, p) : null,
         primaryUrl(p) ? el("button", { type: "button", title: "Open in YouTube", "aria-label": "Open in YouTube",
           onclick: () => openYouTube(primaryUrl(p)) }, "↗") : null)));
   p.el = row;
@@ -354,7 +356,7 @@ function renderItem(v, it) {
   const row = el("div", { class: "item" },
     el("div", { class: "top" },
       titleLink(v, it),
-      done, badge),
+      done, collBadge(it), badge),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers)].filter(Boolean).join(" · ") }),
     why,
     el("div", { class: "bottom" },
@@ -371,6 +373,7 @@ function renderItem(v, it) {
       v.event ? el("button", { type: "button", class: `add${it.inEvent ? " on" : ""}`, title: `Add to ${v.event.name}`,
         "aria-label": "Add to event", onclick: () => addToEvent(v, it) }, it.inEvent ? "✓" : "＋") : null,
       el("button", { type: "button", "aria-label": "Edit", title: "Edit", onclick: () => openEdit(v, it) }, "✎"),
+      saveButton(v, it),
       el("button", { type: "button", "aria-label": "Why", title: "Why",
         onclick: () => { why.hidden = !why.hidden; } }, "ⓘ"))));
   it.el = row;
@@ -714,6 +717,7 @@ function mountYT(id, host, h) {
   return {
     playVideo: () => p.playVideo && p.playVideo(),
     pauseVideo: () => p.pauseVideo && p.pauseVideo(),
+    loadVideo: (vid) => p.loadVideoById(vid),
     destroy: () => { try { p.destroy(); } catch (_) { /* gone */ } fill(box); },
   };
 }
@@ -722,6 +726,7 @@ const player = new KG.PlayerController({
   cache: embedCache, hosts: new KG.HostStore(safeStorage()), mount: mountYT,
   setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (t) => clearTimeout(t),
   onState: onPlayerState,
+  onPlayerState: onYTState,   // YouTube's own states: playing / paused / ended (Play all)
 });
 
 const FALLBACK_TEXT = {
@@ -740,7 +745,9 @@ function onPlayerState(state, info) {
     $("player-fallback-text").textContent = FALLBACK_TEXT[info.reason] || "This video can't play inside the app.";
     $("player-open-big").hidden = !playerCtx.current;
     if (embedCache.has(info.videoId) && playerCtx.v) refresh(playerCtx.v, playerCtx.it);  // the row gets ↗ now
+    if (queue && playerCtx.queued) queueSkip(playerCtx.it);
   }
+  if (state === "ready") setPlaying(true);
 }
 
 function watchUrl(url) {
@@ -769,14 +776,23 @@ function titleLink(v, it) {
   } }, it.title, ext ? el("span", { class: "ext", title: "Opens in YouTube" }, " ↗") : null);
 }
 
-function openPlayer(it, v) {
-  playerCtx = { it, v, karaoke: it.karaoke_url || "", original: it.video_url || "" };
+function openPlayer(it, v, opts = {}) {
+  // A tap on a song of the collection being played: jump there in the queue.
+  if (queue && !opts.queued) {
+    if (queue.v === v && queue.q.jump(it.key || it.song_key)) opts = { queued: true };
+    else stopQueue();
+  }
+  const keepMini = opts.queued && $("player").classList.contains("mini") && !$("player").hidden;
+  playerCtx = { it, v, karaoke: it.karaoke_url || "", original: it.video_url || "", queued: !!opts.queued };
   const kt = document.querySelector('[data-tab="karaoke"]');
   kt.disabled = !playerCtx.karaoke;
   kt.textContent = playerCtx.karaoke ? "Karaoke" : "No karaoke";
   $("player").hidden = false;
-  $("player").classList.remove("mini");
-  document.body.classList.remove("has-mini");
+  if (!keepMini) {
+    $("player").classList.remove("mini");
+    document.body.classList.remove("has-mini");
+  }
+  if (queue) refreshQueue();
   $("player-fs").hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled ||
     (WA && WA.requestFullscreen && WA.isVersionAtLeast && WA.isVersionAtLeast("8.0")));
   updateChrome();
@@ -820,7 +836,7 @@ async function playTab(tab) {
     return;
   }
   if (ctx !== playerCtx || ctx.current !== url) return;
-  player.play(url);
+  player.play(url, { reuse: !!ctx.queued });
 }
 
 function setOpenButtons(url) {
@@ -830,6 +846,7 @@ function setOpenButtons(url) {
 }
 
 function closePlayer() {
+  stopQueue();
   player.stop();   // pauses and removes the player
   playerCtx = null;
   $("player").hidden = true;
@@ -842,7 +859,7 @@ function closePlayer() {
 // ▾: keep the song playing in a bar at the bottom while you like or rate.
 function minimisePlayer() {
   if (!playerCtx) return;
-  if (player.state !== "ready") return closePlayer();   // nothing playing: just close
+  if (player.state !== "ready" && !queue) return closePlayer();   // nothing playing: just close
   $("player").classList.add("mini");
   document.body.classList.add("has-mini");
   updateChrome();
@@ -1049,6 +1066,7 @@ function eventRow(v, it, kind) {
     seed: it.catalog_id || it.title, url: it.catalog_id ? "" : (it.video_url || ""), title: it.title,
     karaoke: it.catalog_id ? "" : (it.karaoke_url || ""), event: editableEv ? v.event : null })) }, "↪"));
   acts.push(el("button", { type: "button", title: "Edit", "aria-label": "Edit", onclick: () => openEdit(v, it) }, "✎"));
+  acts.push(saveButton(v, it));
   if (it.reasons) acts.push(el("button", { type: "button", title: "Why", "aria-label": "Why", onclick: () => { why.hidden = !why.hidden; } }, "ⓘ"));
   if (editableEv) acts.push(el("button", { type: "button", class: "x", title: kind === "playlist" ? "Remove" : "Not for this event",
     "aria-label": kind === "playlist" ? "Remove" : "Not for this event", onclick: () => dismiss(v, it, kind) }, "✕"));
@@ -1316,7 +1334,8 @@ function feedbackRow(v, it, n) {
   const row = el("div", { class: `item fb${it.skipped ? " skipped" : ""}` },
     el("div", { class: "top" }, el("span", { class: "num", text: `${n}.` }),
       titleLink(v, it),
-      el("button", { type: "button", class: "rate", onclick: () => openRating(v, it) }, it.my_rating ? `⭐${it.my_rating}` : "☆")),
+      el("button", { type: "button", class: "rate", onclick: () => openRating(v, it) }, it.my_rating ? `⭐${it.my_rating}` : "☆"),
+      saveButton(v, it, "small")),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers)].filter(Boolean).join(" · ") }),
     outcome, el("div", { class: "fb-line" }, comment, skip));
   it.el = row;
@@ -1433,6 +1452,533 @@ function renderChallenge(v) {
   updateProgress(v);
 }
 
+// --- Collections (spec §5B) -------------------------------------------------------------------------
+// 📁 on every song row opens a sheet of tick boxes; the Collections tab lists
+// them; a collection page plays, reorders, notes, and turns into an event.
+
+const colls = { list: [], membership: {}, loaded: null };
+const collPath = (id, rest = "") => `/api/collections/${encodeURIComponent(id)}${rest}`;
+const EMOJIS = ["🎤", "🚗", "📚", "🌧️", "🎉", "💃", "🌙", "☀️", "💔", "❤️", "🔥", "🎂", "🪔", "🙏", "☕", "🎸", "🌊", "🏖️", "🕺", "🎶"];
+const collLabel = (c) => `${c.emoji ? c.emoji + " " : ""}${c.name}`;
+const songCount = (n) => `${n} song${n === 1 ? "" : "s"}`;
+
+function applyOverview(r) {
+  if (r && r.collections) colls.list = r.collections;
+  if (r && r.membership) colls.membership = r.membership;
+}
+
+function loadColls(force) {
+  if (!colls.loaded || force) {
+    colls.loaded = api("/api/collections").then((r) => { applyOverview(r); return r; })
+      .catch((e) => { colls.loaded = null; throw e; });
+  }
+  return colls.loaded;
+}
+
+function itemKeys(it) { return [...new Set([it.catalog_id, it.song_key, it.key].filter(Boolean))]; }
+function songKey(it) { return it.catalog_id || it.song_key || it.key; }
+
+// Active collections this song is in, in tab order.
+function memberOf(it) {
+  const ids = new Set(itemKeys(it).flatMap((k) => colls.membership[k] || []));
+  return colls.list.filter((c) => !c.archived && ids.has(c.id));
+}
+
+function saveButton(v, it, cls) {
+  const inAny = memberOf(it).length > 0;
+  return el("button", { type: "button", class: `save${inAny ? " on" : ""}${cls ? " " + cls : ""}`, title: "Save to collection",
+    "aria-label": inAny ? "In a collection: change" : "Save to collection", onclick: () => openCollect(v, it) }, "📁");
+}
+
+// Tiny 📁 badge with the collection emoji(s), on Similar and Challenge rows.
+function collBadge(it) {
+  const cs = memberOf(it);
+  if (!cs.length) return null;
+  return el("span", { class: "badge coll", title: cs.map(collLabel).join(", ") }, "📁", cs.map((c) => c.emoji || "•").join(""));
+}
+
+function addedFrom(v, it) {
+  if (it.pinned) return "pinned";
+  return { similar: "similar", challenge: "challenge", event: "event", feedback: "event" }[v && v.kind] || "catalog";
+}
+
+let collectCtx = null;
+
+async function openCollect(v, it) {
+  collectCtx = { v, it };
+  $("collect-sub").textContent = it.title;
+  fill($("collect-list"), el("div", { class: "empty loading" }));
+  fill($("collect-new"));
+  $("collect").hidden = false;
+  updateChrome();
+  try { await loadColls(true); } catch (e) { fail(e); }
+  if (collectCtx && collectCtx.it === it) renderCollect();
+}
+
+function renderCollect() {
+  const { v, it } = collectCtx;
+  const inIds = new Set(memberOf(it).map((c) => c.id));
+  const active = colls.list.filter((c) => !c.archived);
+  fill($("collect-list"), active.length ? active.map((c) => el("label", { class: "ck-row" },
+    el("input", { type: "checkbox", checked: inIds.has(c.id) || null,
+      onchange: (e) => toggleCollect(v, it, c, e.target.checked) }),
+    el("span", { class: "ck-emoji", text: c.emoji || "📁" }),
+    el("span", { class: "ck-name", text: c.name }),
+    el("span", { class: "ck-count", text: String(c.count) })))
+    : [el("div", { class: "empty", text: "No collections yet." })]);
+  fill($("collect-new"), el("button", { type: "button", class: "btn secondary new-coll", onclick: () => {
+    fill($("collect-new"), collectionForm({ name: "", emoji: "" }, "Create and save", async (fields) => {
+      const r = await api("/api/collections", { method: "POST", body: fields });
+      applyOverview(r);
+      const c = colls.list.find((x) => x.id === r.created);
+      await toggleCollect(v, it, c, true);
+    }));
+  } }, "＋ New collection"));
+}
+
+$("collect-close").onclick = () => closeSheet("collect");
+$("collect").addEventListener("click", (e) => { if (e.target.id === "collect") closeSheet("collect"); });
+
+// Saves (or removes) straight away, with Undo in the toast.
+async function toggleCollect(v, it, c, on, restore) {
+  haptic();
+  try {
+    if (on) {
+      const r = await api(collPath(c.id, "/items"), { method: "POST", body: Object.assign({
+        song_key: songKey(it), added_from: addedFrom(v, it), title: it.title, film: it.film || "",
+        karaoke_url: it.karaoke_url || "", video_url: it.video_url || "" }, restore || {}) });
+      applyOverview(r);
+      if (r.added) c.count += 1;
+      if (r.job_id) followAdd(v, it, r.job_id);
+      if (!restore) toast(`Saved to ${c.name} ✓`, () => toggleCollect(v, it, c, false));
+    } else {
+      const keys = itemKeys(it).filter((k) => (colls.membership[k] || []).includes(c.id));
+      let removed = null;
+      for (const k of keys) {
+        const r = await api(collPath(c.id, `/items/${encodeURIComponent(k)}`), { method: "DELETE" });
+        applyOverview(r);
+        removed = r.removed;
+      }
+      c.count = Math.max(0, c.count - keys.length);
+      if (!restore && removed) toast(`Removed from ${c.name}`, () => toggleCollect(v, it, c, true, {
+        position: removed.position, note: removed.note, added_on: removed.added_on, added_from: removed.added_from }));
+    }
+  } catch (e) { fail(e); }
+  refresh(v, it);
+  if (!$("collect").hidden && collectCtx && collectCtx.it === it) renderCollect();
+  if (v && v.kind === "collection") loadCollection(v, true);
+}
+
+// An outside song saved to a collection is being added to the catalog.
+function followAdd(v, it, jobId) {
+  const key = it.song_key || it.key;
+  adding[key] = jobId;
+  refresh(v, it);
+  pollJob(jobId).then(async (j) => {
+    delete adding[key];
+    if (j.status === "done") {
+      it.catalog_id = j.song_id;
+      it.status = it.status || "wishlist";
+      toast(`Added to catalog ✓ ${it.title}`);
+    } else toast(`⚠️ Add failed: ${j.error || "unknown error"} (still saved)`);
+    try { await loadColls(true); } catch (_) { /* keep the old map */ }
+    refresh(v, it);
+    if (v && v.kind === "collection" && !v.closed) loadCollection(v, true);
+  });
+}
+
+// Name + emoji picker, used by the save sheet and the Collections tab.
+function collectionForm(m, submitLabel, onSubmit) {
+  let emoji = m.emoji || "";
+  const name = el("input", { type: "text", placeholder: "Name, e.g. Rainy evening", maxlength: 60, autocomplete: "off" });
+  name.value = m.name || "";
+  const custom = el("input", { type: "text", class: "emoji-in", placeholder: "or type one", maxlength: 16, autocomplete: "off" });
+  const picks = el("div", { class: "emoji-pick" }, EMOJIS.map((e) => el("button", { type: "button", class: e === emoji ? "on" : "",
+    onclick: () => { emoji = emoji === e ? "" : e; custom.value = ""; mark(); } }, e)));
+  const mark = () => { for (const b of picks.children) b.classList.toggle("on", b.textContent === emoji); };
+  custom.addEventListener("input", () => { emoji = custom.value.trim(); mark(); });
+  if (emoji && !EMOJIS.includes(emoji)) custom.value = emoji;
+  const err = el("p", { class: "error", hidden: true });
+  const save = el("button", { class: "btn wide-in", type: "submit" }, submitLabel);
+  return el("form", { class: "coll-form", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    err.hidden = true;
+    save.disabled = true;
+    try { await onSubmit({ name: name.value.trim(), emoji }); }
+    catch (ex) {
+      const fe = ex.body && ex.body.field_errors;
+      err.hidden = false;
+      err.textContent = fe ? Object.entries(fe).map(([k, msg]) => `${k}: ${msg}`).join(" · ") : ex.message;
+    } finally { save.disabled = false; }
+  } }, el("div", { class: "field" }, el("label", { text: "Name" }), name),
+  el("div", { class: "field" }, el("label", { text: "Emoji" }), picks, custom), err, save);
+}
+
+function openCollEdit(title, form) {
+  $("coll-edit-title").textContent = title;
+  fill($("coll-edit-body"), form);
+  $("coll-edit").hidden = false;
+  updateChrome();
+}
+$("coll-edit-close").onclick = () => closeSheet("coll-edit");
+$("coll-edit").addEventListener("click", (e) => { if (e.target.id === "coll-edit") closeSheet("coll-edit"); });
+
+// The Collections tab.
+function collectionsView() {
+  const v = { kind: "collections", title: "Collections" };
+  v.render = async () => {
+    if (!v.drawn) fill(v.el, el("h1", { text: "📁 Collections" }), el("div", { class: "empty loading" }));
+    try { await loadColls(true); } catch (e) { if (e.status !== 401) fill(v.el, el("div", { class: "notice", text: e.message })); return; }
+    v.drawn = true;
+    const active = colls.list.filter((c) => !c.archived);
+    const archived = colls.list.filter((c) => c.archived);
+    const row = (c, sortable) => el("div", { class: "item coll-row", "data-key": c.id, role: "button", tabindex: 0,
+      onclick: (e) => { if (!e.target.closest(".handle")) push(collectionView(c.id)); } },
+      el("div", { class: "top" },
+        sortable ? el("span", { class: "handle", title: "Drag to reorder", "aria-label": "Drag to reorder" }, "≡") : null,
+        el("span", { class: "coll-emoji", text: c.emoji || "📁" }),
+        el("div", { class: "title", text: c.name }),
+        el("span", { class: "sub", text: `${songCount(c.count)}${c.count ? ` · ${c.estimated ? "≈ " : ""}${fmtMin(c.total_sec)}` : ""}` })));
+    const list = el("div", { class: "list playlist" }, active.length ? active.map((c) => row(c, active.length > 1))
+      : el("div", { class: "empty", text: "No collections. Make one below." }));
+    if (active.length > 1) makeSortable(list, async (from, to) => {
+      const ids = active.map((c) => c.id);
+      const [id] = ids.splice(from, 1);
+      ids.splice(to, 0, id);
+      try { applyOverview(await api("/api/collections/order", { method: "PUT", body: { ids: ids.concat(archived.map((c) => c.id)) } })); }
+      catch (e) { fail(e); }
+      v.render();
+    });
+    fill(v.el,
+      el("h1", { text: "📁 Collections" }),
+      el("p", { class: "hint", style: "margin:0 16px 8px", text: "Tap 📁 on any song to save it here. Drag ≡ to reorder." }),
+      list,
+      el("button", { class: "btn wide", type: "button", onclick: () => openCollEdit("New collection",
+        collectionForm({ name: "", emoji: "" }, "Create", async (fields) => {
+          applyOverview(await api("/api/collections", { method: "POST", body: fields }));
+          closeSheet("coll-edit");
+          toast(`Created ${collLabel(fields)} ✓`);
+          v.render();
+        })) }, "＋ New collection"),
+      archived.length ? el("details", { class: "ideas" }, el("summary", { class: "section-title" }, `Archived (${archived.length})`),
+        el("div", { class: "list" }, archived.map((c) => row(c, false)))) : null,
+      doneButton());
+  };
+  v.onShow = () => v.render();
+  return v;
+}
+
+// One collection.
+function collectionView(id) {
+  const v = { kind: "collection", id, title: "Collection", data: null, sort: "my" };
+  v.render = () => loadCollection(v);
+  v.onShow = () => loadCollection(v, true);
+  return v;
+}
+
+async function loadCollection(v, keepScroll) {
+  const y = window.scrollY;
+  if (!v.data) fill(v.el, el("h1", { text: "📁" }), el("div", { class: "empty loading" }));
+  let r;
+  try { r = await api(collPath(v.id, `?${qs({ sort: v.sort })}`)); } catch (e) {
+    if (e.status !== 401) fill(v.el, el("div", { class: "notice", text: e.message }));
+    return;
+  }
+  if (v.closed) return;
+  v.data = r;
+  applyOverview({ membership: r.membership });
+  v.title = collLabel(r.collection);
+  updateChrome();
+  renderCollection(v);
+  if (keepScroll) window.scrollTo(0, y);
+  for (const it of r.items) if (it.job_id && !adding[it.key]) followAdd(v, it, it.job_id);
+}
+
+function collRow(v, it, n) {
+  it._render = (vv, x) => collRow(vv, x, n);
+  const mine = v.sort === "my";
+  const inQueue = queue && queue.v === v;
+  const playing = inQueue && queue.q.current() && queue.q.current().key === it.key;
+  const skipped = inQueue && queue.q.skipped.has(it.key);
+  const badge = adding[it.key] ? el("span", { class: "badge adding", text: "adding…" })
+    : it.catalog_id && it.status ? el("span", { class: `badge ${it.status}`, text: it.status })
+      : !it.catalog_id ? el("span", { class: "badge", text: "outside" }) : null;
+  const note = el("button", { type: "button", class: `note${it.note ? "" : " empty"}`, onclick: () => editNote(v, it, note) },
+    it.note ? `📝 ${it.note}` : "＋ note");
+  const row = el("div", { class: `item pl${playing ? " playing" : ""}`, "data-key": it.key },
+    el("div", { class: "top" },
+      mine ? el("span", { class: "handle", title: "Drag to reorder", "aria-label": "Drag to reorder" }, "≡") : null,
+      el("span", { class: "num", text: playing ? "▶" : `${n}.` }),
+      titleLink(v, it), badge),
+    el("div", { class: "sub", text: [it.film, it.year, singers(it.singers), it.duration_sec ? fmtMin(+it.duration_sec).replace(" min", "′") : ""].filter(Boolean).join(" · ") }),
+    skipped ? el("button", { type: "button", class: "badge warn skip-yt", onclick: () => openYouTube(primaryUrl(it)) }, "Skipped · ↗ open in YouTube") : null,
+    note,
+    el("div", { class: "bottom" },
+      el("div", { class: "meta" }, energyBar(it.energy), it.tempo_class ? el("span", { text: it.tempo_class }) : null),
+      el("div", { class: "actions" },
+        el("button", { type: "button", class: "rate", "aria-label": "Rating", onclick: () => openRating(v, it) }, it.my_rating ? `⭐${it.my_rating}` : "☆"),
+        el("button", { type: "button", title: "Similar", "aria-label": "Similar", onclick: () => push(similarView({
+          seed: it.catalog_id || it.title, url: it.catalog_id ? "" : (it.video_url || ""), title: it.title,
+          karaoke: it.catalog_id ? "" : (it.karaoke_url || "") })) }, "↪"),
+        el("button", { type: "button", title: "Edit", "aria-label": "Edit", onclick: () => openEdit(v, it) }, "✎"),
+        saveButton(v, it),
+        el("button", { type: "button", class: "x", title: "Remove from this collection", "aria-label": "Remove",
+          onclick: () => removeFromColl(v, it) }, "✕"))));
+  swipeToRemove(row, () => removeFromColl(v, it));
+  it.el = row;
+  return row;
+}
+
+function editNote(v, it, btn) {
+  const input = el("input", { type: "text", class: "note-in", maxlength: 200, placeholder: "Short note (key, who sings, …)", autocomplete: "off" });
+  input.value = it.note || "";
+  let finished = false;
+  const save = async () => {
+    if (finished) return;
+    finished = true;
+    const note = input.value.trim();
+    if (note !== (it.note || "")) {
+      try {
+        const r = await api(collPath(v.id, `/items/${encodeURIComponent(it.key)}/note`), { method: "PUT", body: { note } });
+        it.note = r.note;
+        toast("Note saved ✓");
+      } catch (e) { fail(e); }
+    }
+    refresh(v, it);
+  };
+  input.addEventListener("blur", save);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); save(); }
+    if (e.key === "Escape") { finished = true; refresh(v, it); }
+  });
+  btn.replaceWith(input);
+  input.focus();
+}
+
+// Swipe a row left to take it out of the collection.
+function swipeToRemove(row, onSwipe) {
+  let sx = 0, sy = 0, dx = 0, on = false, pid = null;
+  row.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button, input, .handle")) return;
+    sx = e.clientX; sy = e.clientY; dx = 0; on = true; pid = e.pointerId;
+  });
+  row.addEventListener("pointermove", (e) => {
+    if (!on || e.pointerId !== pid) return;
+    dx = e.clientX - sx;
+    if (Math.abs(e.clientY - sy) > 24 && Math.abs(dx) < 24) { on = false; row.style.transform = ""; return; }
+    if (dx < -8) { row.classList.add("swiping"); row.style.transform = `translateX(${Math.max(dx, -160)}px)`; }
+  });
+  const end = () => {
+    if (!on) return;
+    on = false;
+    row.style.transform = "";
+    if (row.classList.contains("swiping")) {
+      setTimeout(() => row.classList.remove("swiping"), 0);   // swallow the click that follows
+      if (dx < -90) { haptic("medium"); onSwipe(); }
+    }
+  };
+  row.addEventListener("pointerup", end);
+  row.addEventListener("pointercancel", () => { on = false; row.style.transform = ""; row.classList.remove("swiping"); });
+  row.addEventListener("click", (e) => { if (row.classList.contains("swiping")) { e.preventDefault(); e.stopPropagation(); } }, true);
+}
+
+async function removeFromColl(v, it) {
+  let r;
+  try { r = await api(collPath(v.id, `/items/${encodeURIComponent(it.key)}`), { method: "DELETE" }); } catch (e) { return fail(e); }
+  applyOverview(r);
+  const was = r.removed;
+  await loadCollection(v, true);
+  toast(`Removed ${it.title}`, async () => {
+    try {
+      applyOverview(await api(collPath(v.id, "/items"), { method: "POST", body: { song_key: was.song_key,
+        added_from: was.added_from, note: was.note, position: was.position, added_on: was.added_on, title: it.title,
+        film: it.film || "", karaoke_url: it.karaoke_url || "", video_url: it.video_url || "" } }));
+      loadCollection(v, true);
+    } catch (e) { fail(e); }
+  });
+}
+
+async function moveInColl(v, from, to) {
+  const keys = v.data.items.map((x) => x.key);
+  const [k] = keys.splice(from, 1);
+  keys.splice(to, 0, k);
+  try {
+    v.data = await api(collPath(v.id, "/order"), { method: "PUT", body: { keys } });
+    const y = window.scrollY;
+    renderCollection(v);
+    window.scrollTo(0, y);
+  } catch (e) { fail(e); loadCollection(v, true); }
+}
+
+function renderCollection(v) {
+  const d = v.data;
+  const c = d.collection;
+  const sorts = [["my", "My order"], ["rating", "Rating"], ["energy", "Energy"], ["recent", "Recently added"]];
+  const list = el("div", { class: "list playlist" }, d.items.length ? d.items.map((it, i) => collRow(v, it, i + 1))
+    : el("div", { class: "empty", text: "Empty. Tap 📁 on any song (Similar, Challenge, events) to save it here." }));
+  if (v.sort === "my" && d.items.length > 1) makeSortable(list, (from, to) => moveInColl(v, from, to));
+  const has = d.items.length > 0;
+  fill(v.el,
+    el("h1", { text: collLabel(c) }),
+    el("div", { class: "seed-sub" }, `${songCount(c.count)}${has ? ` · ${d.estimated ? "≈ " : ""}${fmtMin(d.total_sec)}` : ""} `,
+      c.archived ? el("span", { class: "badge", text: "archived" }) : null, " ",
+      el("button", { type: "button", class: "link", onclick: () => editCollection(v) }, "✎ Edit")),
+    c.description ? el("p", { class: "hint", style: "margin:0 16px 6px", text: c.description }) : null,
+    el("div", { class: "pager" },
+      el("button", { class: "btn", type: "button", disabled: !has, onclick: () => playAll(v) }, "▶ Play all"),
+      el("button", { class: "btn secondary", type: "button", disabled: !has, onclick: () => turnIntoEvent(v) }, "📅 Turn into event")),
+    el("div", { class: "pager" },
+      el("button", { class: "btn secondary", type: "button", disabled: !has, onclick: () => copyColl(v, false) }, "📋 Copy as text"),
+      el("button", { class: "btn secondary", type: "button", disabled: !has, onclick: () => copyColl(v, true) }, "↗ Share")),
+    has ? el("div", { class: "chips sortbar" }, sorts.map(([k, label]) => el("button", { type: "button",
+      class: `chip${v.sort === k ? " on" : ""}`, onclick: () => { v.sort = k; loadCollection(v, true); } }, label))) : null,
+    el("div", { class: "section-title" }, v.sort === "my" && d.items.length > 1 ? "Songs · drag ≡ to reorder, swipe ← to remove" : "Songs"),
+    list,
+    el("div", { class: "pager" },
+      el("button", { class: "btn secondary", type: "button", onclick: () => archiveCollection(v, !c.archived) }, c.archived ? "Unarchive" : "🗄 Archive"),
+      el("button", { class: "btn secondary danger", type: "button", onclick: () => deleteCollection(v) }, "🗑 Delete")),
+    doneButton());
+}
+
+function editCollection(v) {
+  openCollEdit("Edit collection", collectionForm(v.data.collection, "Save", async (fields) => {
+    applyOverview(await api(collPath(v.id), { method: "PUT", body: { fields } }));
+    closeSheet("coll-edit");
+    toast("Saved ✓");
+    loadCollection(v, true);
+  }));
+}
+
+async function archiveCollection(v, archived) {
+  const name = v.data.collection.name;
+  try { applyOverview(await api(collPath(v.id), { method: "PUT", body: { fields: { archived } } })); } catch (e) { return fail(e); }
+  if (!archived) { toast(`${name} is back ✓`); loadCollection(v, true); return; }
+  pop();
+  toast(`Archived ${name}`, () => api(collPath(v.id), { method: "PUT", body: { fields: { archived: false } } })
+    .then((r) => { applyOverview(r); const top = topView(); if (top && top.kind === "collections") top.render(); }).catch(fail));
+}
+
+async function deleteCollection(v) {
+  const c = v.data.collection;
+  if (!(await confirmBox(`Delete the collection "${c.name}"? Only the list goes; its ${songCount(c.count)} stay in your catalog.`))) return;
+  try {
+    applyOverview(await api(collPath(v.id), { method: "DELETE" }));
+    pop();
+    toast(`Deleted ${c.name}`);
+  } catch (e) { fail(e); }
+}
+
+async function turnIntoEvent(v) {
+  const c = v.data.collection;
+  if (!(await confirmBox(`Create an Event Planner draft "${c.name}" with these ${songCount(c.count)}, in this order? The collection stays as it is.`))) return;
+  try {
+    const r = await api(collPath(v.id, "/event"), { method: "POST", body: {} });
+    haptic();
+    push(eventView(r.event_id));
+    toast(`Event draft created ✓ dated ${r.date}: change it in ✎ Details`);
+  } catch (e) { fail(e); }
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* older WebView */ }
+  const ta = el("textarea", { style: "position:fixed;top:-1000px;opacity:0" });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch (_) { /* no luck */ }
+  ta.remove();
+  return copied;
+}
+
+async function copyColl(v, share) {
+  let r;
+  try { r = await api(collPath(v.id, "/text")); } catch (e) { return fail(e); }
+  if (share) {
+    // Telegram's own share picker (choose a chat); the text goes in as the message.
+    const link = `https://t.me/share/url?url=${encodeURIComponent(r.text)}`;
+    if (WA && WA.openTelegramLink) { WA.openTelegramLink(link); return; }
+    if (navigator.share) { navigator.share({ text: r.text }).catch(() => {}); return; }
+  }
+  toast(await copyText(r.text) ? "Copied ✓ Paste it in any chat" : "⚠️ Couldn't copy here");
+}
+
+// --- Play all ------------------------------------------------------------------------------------
+// The queue logic (order, skipping) is KG.PlayQueue in player.js (unit-tested).
+
+let queue = null;      // {q: KG.PlayQueue, v}
+let isPlaying = false;
+
+function playAll(v) {
+  const items = v.data.items.map((it) => ({ key: it.key, url: primaryUrl(it), it }));
+  stopQueue();
+  const q = new KG.PlayQueue(items, (id) => embedCache.has(id));
+  queue = { q, v };
+  document.body.classList.add("queue");
+  const first = q.start(0);
+  if (!first) { stopQueue(); toast("None of these can play inside the app"); return; }
+  if (q.skipped.size) toast(`Skipping ${songCount(q.skipped.size)} that can't play here`);
+  openPlayer(first.it, v, { queued: true });
+}
+
+function queueGo(dir) {
+  if (!queue) return;
+  const nx = dir > 0 ? queue.q.next() : queue.q.prev();
+  if (!nx) {
+    const cur = queue.q.current();
+    if (dir > 0 && cur && queue.q.skipped.has(cur.key)) closePlayer();   // the last song couldn't play: stop
+    else refreshQueue();
+    if (dir > 0) toast("End of the collection");
+    return;
+  }
+  openPlayer(nx.it, queue.v, { queued: true });
+}
+
+// A queued song couldn't play: mark it, then move on.
+function queueSkip(it) {
+  queue.q.markBlocked(it.key);
+  refreshQueue();
+  const cur = playerCtx;
+  toast(`Can't play "${it.title}" here: skipped`);
+  setTimeout(() => { if (queue && playerCtx === cur) queueGo(1); }, 1500);
+}
+
+function onYTState(st) {
+  if (st === 1) setPlaying(true);            // playing
+  else if (st === 2) setPlaying(false);      // paused
+  else if (st === 0) {                       // ended
+    setPlaying(false);
+    if (queue && playerCtx && playerCtx.queued) queueGo(1);
+  }
+}
+
+function setPlaying(on) {
+  isPlaying = on;
+  for (const b of document.querySelectorAll(".q-toggle")) b.textContent = on ? "⏸" : "▶";
+}
+
+function refreshQueue() {
+  if (!queue) return;
+  const { at, of } = queue.q.position();
+  for (const b of document.querySelectorAll(".q-prev")) b.disabled = !queue.q.hasPrev;
+  for (const b of document.querySelectorAll(".q-next")) b.disabled = !queue.q.hasNext;
+  for (const s of document.querySelectorAll(".q-pos")) s.textContent = `${at} of ${of}`;
+  const v = queue.v;
+  if (v && v.data && !v.closed) for (const it of v.data.items) refresh(v, it);
+}
+
+function stopQueue() {
+  if (!queue) return;
+  const v = queue.v;
+  queue = null;
+  document.body.classList.remove("queue");
+  if (v && v.data && !v.closed) for (const it of v.data.items) refresh(v, it);
+}
+
+for (const b of document.querySelectorAll(".q-prev")) b.onclick = () => queueGo(-1);
+for (const b of document.querySelectorAll(".q-next")) b.onclick = () => queueGo(1);
+for (const b of document.querySelectorAll(".q-toggle")) b.onclick = () => { if (isPlaying) player.pause(); else player.resume(); };
+
 // --- boot -------------------------------------------------------------------------------------------
 
 async function boot() {
@@ -1452,6 +1998,7 @@ async function boot() {
   window.addEventListener("pagehide", () => closeSession(true));
 
   push(homeView());
+  try { await loadColls(); } catch (_) { /* rows show an empty 📁 until it loads */ }
   const code = new URLSearchParams(location.search).get("start") || (WA && WA.initDataUnsafe && WA.initDataUnsafe.start_param) || "";
   if (!code) return;
   try {
@@ -1462,6 +2009,8 @@ async function boot() {
     else if (s.view === "new_event") push(eventFormView(null));
     else if (s.view === "event") { push(eventsView()); push(eventView(s.seed)); }
     else if (s.view === "feedback") { push(eventsView()); push(feedbackView(s.seed)); }
+    else if (s.view === "collections") push(collectionsView());
+    else if (s.view === "collection") { push(collectionsView()); push(collectionView(s.seed)); }
   } catch (e) { if (e.status !== 401) toast(e.message); }
 }
 

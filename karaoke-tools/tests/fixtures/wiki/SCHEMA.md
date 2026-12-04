@@ -14,6 +14,8 @@ This file defines the data format. Any agent or tool that reads or writes this r
 | `log.md` | Append-only change log. |
 | `feedback/relations.csv` | Append-only 👍/👎 feedback on suggestion pairs: does song Y fit after/with reference X. |
 | `ranking.yaml` | Weights the `suggest` tool ranks with. Git-tracked; tune freely. |
+| `collections/index.csv` | Named song collections ("🚗 Road trip", "📚 To learn"): open-ended lists with no date and no feedback. One row per collection. |
+| `collections/items.csv` | The songs in each collection, one row per (collection, song). |
 | `challenges/<YYYY-MM-DD>.json` | One daily practice challenge (written by karaoke-tools' `challenge_send`/`challenge_build`): `date`, `picks` (`song_key`, `title`, `section` catalog/youtube, `reason`, `seed_key`/`seed_title` for YouTube picks, `karaoke_url`, `original_url`), and the `settings` used. Never edited by hand. |
 
 ## CSV format rules
@@ -84,6 +86,22 @@ This file defines the data format. Any agent or tool that reads or writes this r
 - Keys: a catalog `song_id`; `yt:<video_id>` for a song outside the catalog (rewritten to its `song_id` when the song is added); `query:<words>` for a request with no reference song (lowercase words, sorted, stopwords removed, e.g. `query:old peppy`).
 - Append-only, except that a second tap on the same pair within the same request replaces the first.
 - Session state (which number maps to which song in the last suggestion list) lives outside this repo, in the karaoke-tools `STATE_ROOT`.
+
+## `collections/` files
+
+`collections/index.csv` columns: `collection_id, name, emoji, description, created_on, sort_order, archived`
+- `collection_id` is a permanent slug of the first name (`road-trip`, plus `-2`, `-3` on collision); renaming keeps it.
+- `name` is unique (ignoring case); `emoji` is one emoji or empty; `created_on` is `YYYY-MM-DD`.
+- `sort_order` (int) is the order on the Collections tab, smallest first; rows are sorted by it.
+- `archived` is `true` or `false`. Archived collections are hidden from the save sheet but keep their songs.
+- When the file doesn't exist yet, the tools create it with 🎤 Next event, 🚗 Road trip and 📚 To learn.
+
+`collections/items.csv` columns: `collection_id, song_key, position, note, added_on, added_from`
+- `song_key` is a catalog `song_id`, or `yt:<video_id>` while an outside song is being added to the catalog (rewritten to its `song_id` when the add finishes, like relations). A song is at most once per collection, and can be in several collections.
+- `position` (int, from 1) is Neel's order within the collection; `note` is a short free-text note; `added_on` is `YYYY-MM-DD`.
+- `added_from` is one of `similar`, `challenge`, `event`, `catalog`, `chat`, `pinned`.
+- Rows are sorted by `collection_id`, then `position`. Deleting a collection removes its rows here and never touches `songs.csv`.
+- Saving an outside song (a YouTube link not in the catalog) adds it to the catalog automatically with status `wishlist`.
 
 ## Lyrics files
 

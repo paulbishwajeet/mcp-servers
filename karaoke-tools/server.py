@@ -20,6 +20,7 @@ import appstart
 import audio
 import challenge as challenge_mod
 import catalog
+import collections_store
 import feedback
 import lookup
 import lyrics
@@ -98,7 +99,8 @@ def catalog_upsert(row: dict) -> dict:
 @tool
 def catalog_stats() -> dict:
     """Counts by status, voice_type, era, tempo_class; open reviews; songs
-    missing lyrics or karaoke links (ids, first 30). Also refreshes the
+    missing lyrics or karaoke links (ids, first 30); collections (count,
+    archived, songs_saved, songs per collection). Also refreshes the
     'Quick stats' block in the wiki README.md."""
     return catalog.catalog_stats()
 
@@ -362,8 +364,62 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
     ("let's plan an event"). event: one event, seed = its id (the events/ file
     name without .md). feedback: feedback for seed, or for the most recent past
     event when seed is empty ("feedback of last event"). challenge: the daily
-    practice challenge (seed = YYYY-MM-DD, default the latest). Returns {sent, code}."""
+    practice challenge (seed = YYYY-MM-DD, default the latest). collections:
+    the Collections tab. collection: one collection, seed = its id or name
+    ("open road trip"). Returns {sent, code}."""
     return appstart.open_app(view, seed, url)
+
+
+# --- collections ----------------------------------------------------------------------------------
+
+
+@tool
+def collection_list() -> dict:
+    """Neel's named song collections ("🚗 Road trip", "📚 To learn"...): id,
+    name, emoji, song count, total duration (total_sec), archived. Collections
+    are open-ended lists (no date, no feedback), unlike events."""
+    return collections_store.tool_list()
+
+
+@tool
+def collection_show(name: str) -> dict:
+    """One collection's songs in Neel's order, with notes, plus `text`: a
+    numbered list with karaoke links, ready to send. name is fuzzy ("roadtrip",
+    "road trip" -> 🚗 Road trip); when it isn't clear, returns error_code
+    ambiguous / not_found with candidates: ask Neel, don't guess."""
+    return collections_store.tool_show(name)
+
+
+@tool
+def collection_add(name: str, song: str) -> dict:
+    """Save a song into a collection. song: a catalog title (fuzzy) or song_id,
+    or a YouTube link. A link that isn't in the catalog is saved at once and
+    added to the catalog automatically in the background (status wishlist; the
+    entry switches to the new song_id when that finishes). A title with no clear
+    catalog match returns candidates (ask, or get a YouTube link). Saving a song
+    already in the collection is a no-op (added=false)."""
+    return collections_store.tool_add(name, song)
+
+
+@tool
+def collection_remove(name: str, song: str) -> dict:
+    """Take a song out of a collection (title, song_id or YouTube link). The
+    song stays in the catalog."""
+    return collections_store.tool_remove(name, song)
+
+
+@tool
+def collection_create(name: str, emoji: str = "") -> dict:
+    """Create a collection, e.g. name="Rainy evening", emoji="🌧️". Names are
+    unique (ignoring case)."""
+    return collections_store.tool_create(name, emoji)
+
+
+@tool
+def collection_rename(old: str, new: str, emoji: str = "") -> dict:
+    """Rename a collection (old is fuzzy). Optionally change its emoji. Its id
+    stays the same."""
+    return collections_store.tool_rename(old, new, emoji or None)
 
 
 # --- daily challenge ------------------------------------------------------------------------------

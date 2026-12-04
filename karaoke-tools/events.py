@@ -519,9 +519,12 @@ def _avoided(row: dict, avoid: list[str]) -> bool:
 
 
 def score_for_event(row: dict, ev: dict, want: dict, W: dict, past: list[dict],
-                    duets_in_list: int, must_ids: set) -> tuple[float, list[str]]:
+                    duets_in_list: int, must_ids: set, saved: set | None = None) -> tuple[float, list[str]]:
     E = W["event"]
     pts, why = 0.0, []
+    if saved and W.get("in_collection") and row["song_id"] in saved:
+        pts += W["in_collection"]
+        why.append("📁 saved")
     if row["song_id"] in must_ids:
         pts += E["must_include"]
         why.append("asked for")
@@ -593,6 +596,8 @@ def suggestions(ev: dict) -> list[dict]:
         if r["row"]:
             must_ids.add(r["row"]["song_id"])
     floor = W["exclude_rating_at_or_below_in_plans"]
+    import collections_store
+    saved = collections_store.saved_keys()
     out = []
     for row in songs:
         if row["song_id"] in taken or row["status"] == "retired":
@@ -601,7 +606,7 @@ def suggestions(ev: dict) -> list[dict]:
             continue
         if _avoided(row, want["avoid"]) and row["song_id"] not in must_ids:
             continue
-        score, why = score_for_event(row, ev, want, W, past, duets, must_ids)
+        score, why = score_for_event(row, ev, want, W, past, duets, must_ids, saved)
         out.append((score, row["title"].lower(), row, why))
     out.sort(key=lambda x: (-x[0], x[1]))
     return [{"key": r["song_id"], "score": s, "reasons": " · ".join(w)} for s, _, r, w in out]

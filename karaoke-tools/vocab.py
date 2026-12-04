@@ -26,6 +26,13 @@ REQUEST_TYPE = ["like", "after", "next", "plan"]
 
 INDEX_COLUMNS = ["video_id", "title", "url", "duration_sec", "indexed_on"]
 
+# collections/index.csv and collections/items.csv
+COLLECTION_COLUMNS = ["collection_id", "name", "emoji", "description", "created_on", "sort_order",
+                      "archived"]
+COLLECTION_ITEM_COLUMNS = ["collection_id", "song_key", "position", "note", "added_on", "added_from"]
+COLLECTION_ADDED_FROM = ["similar", "challenge", "event", "catalog", "chat", "pinned"]
+COLLECTION_NUMERIC = {"sort_order", "position"}
+
 # --- single-value enums -------------------------------------------------------
 
 LANGUAGE = ["hindi", "urdu", "punjabi", "bengali", "english", "mixed"]

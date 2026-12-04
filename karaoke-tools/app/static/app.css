@@ -233,3 +233,48 @@ body.has-mini .toast { bottom: calc(env(safe-area-inset-bottom) + 96px); }
 .progress .fill { height: 100%; width: 0; background: #2e9d4a; transition: width .3s ease; }
 .progress .label { font-size: 13px; color: var(--hint); white-space: nowrap; }
 .badge.done { background: #2e9d4a; color: #fff; }
+
+/* --- collections --- */
+.actions button { min-width: 38px; }
+.save { filter: grayscale(1); opacity: .45; }
+.save.on { filter: none; opacity: 1; background: color-mix(in srgb, var(--button) 14%, transparent); }
+.item .top .save.small { min-width: 38px; min-height: var(--tap); font-size: 18px; border-radius: 10px; flex-shrink: 0; }
+.badge.coll { background: #2481cc14; color: var(--text); font-weight: 500; letter-spacing: 1px; }
+.ck-list { margin: 4px 0 8px; }
+.ck-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 4px; border-bottom: 1px solid var(--bg2); cursor: pointer; }
+.ck-row:last-child { border-bottom: 0; }
+.ck-row input { width: 22px; height: 22px; accent-color: var(--button); flex-shrink: 0; }
+.ck-emoji { font-size: 20px; width: 26px; text-align: center; }
+.ck-name { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-count { color: var(--hint); font-size: 13px; }
+.btn.new-coll, .btn.wide-in { display: block; width: 100%; margin-top: 8px; }
+.emoji-pick { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.emoji-pick button { width: 40px; height: 40px; font-size: 22px; border-radius: 10px; background: var(--bg2); }
+.emoji-pick button.on { outline: 2px solid var(--button); background: var(--section); }
+.field input.emoji-in { width: 140px; min-height: 36px; }
+.coll-row { cursor: pointer; }
+.coll-row .top { align-items: center; }
+.coll-emoji { font-size: 22px; width: 30px; text-align: center; flex-shrink: 0; }
+.coll-row .sub { white-space: nowrap; margin: 0; }
+.item .note { display: block; text-align: left; font-size: 13px; color: var(--text); background: var(--bg2); border-radius: 8px;
+  padding: 4px 8px; margin: 6px 8px 0 0; min-height: 30px; max-width: calc(100% - 8px); word-break: break-word; }
+.item .note.empty { background: none; color: var(--hint); padding-left: 0; }
+.item .note-in { display: block; width: calc(100% - 8px); margin: 6px 8px 0 0; min-height: 36px; font: inherit; font-size: 14px;
+  border-radius: 8px; border: 1px solid var(--button); background: var(--bg2); color: var(--text); padding: 0 8px; }
+.item.playing { background: color-mix(in srgb, var(--button) 10%, var(--section)); }
+.item.playing .num { color: var(--link); }
+.item.swiping { transition: none; background: color-mix(in srgb, var(--danger) 10%, var(--section)); }
+.skip-yt { display: inline-block; margin-top: 6px; min-height: 28px; }
+.sortbar { margin: 4px 16px 0; }
+.sortbar .chip { min-height: 32px; font-size: 13px; }
+.btn.danger { color: var(--danger); }
+.pager + .pager { margin-top: -8px; }
+/* Play all: ⏮ ⏯ ⏭ only while a collection is playing */
+.q-ctl { display: none; align-items: center; gap: 2px; }
+body.queue .q-ctl { display: flex; }
+body.queue #player.mini .mini-ctl .q-ctl { display: flex; }
+.q-ctl .icon:disabled { opacity: .3; }
+.q-pos { color: var(--hint); font-size: 13px; margin-left: 6px; }
+#q-full { justify-content: center; margin-bottom: 6px; }
+body.queue #player.mini .player-frame { width: 84px; }
+body.queue #player.mini .mini-ctl .icon { min-width: 34px; font-size: 17px; }

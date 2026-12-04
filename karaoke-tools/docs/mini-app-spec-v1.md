@@ -17,6 +17,8 @@ The app and the chat agent share the same data (`karaoke-gayak-wiki` repo: songs
 | Home screen with search **[added]** | **v1** | §3.2 |
 | Event Planner: list, create, edit | **v1** | §5 |
 | Event Feedback | **v1** | §5.6, part of the Event Planner |
+| Daily challenge | added 2026-11-19 | §5A |
+| Collections | added 2026-12-03 | §5B |
 
 ## 3. Opening the app
 
@@ -210,6 +212,46 @@ Default size: 5 from the catalog and 5 from YouTube (`catalog_count`, `youtube_c
 - **Progress:** "Rated 3 of 10", and a ✓ on each row rated since the challenge day. Rating a YouTube pick runs the usual "Add to catalog?" flow (adding… badge, then the rating is applied); an added pick counts as added and, once rated, as rated.
 - **Done:** sends the usual one line, e.g. "Challenge: rated 4, added 1 to catalog".
 
+## 5B. Collections **[added 2026-12-03]**
+
+When Neel comes across a song he really likes, he saves it into a named collection ("🚗 Road trip", "🎤 Next event", "🌧️ Rainy evening", "📚 To learn") so it isn't forgotten and the collection keeps growing. Collections are open-ended: unlike events they have no date and no feedback.
+
+### 5B.1 Data
+- `collections/index.csv`: `collection_id, name, emoji, description, created_on, sort_order, archived`. `collection_id` is a permanent slug; renaming keeps it. Names are unique (ignoring case).
+- `collections/items.csv`: `collection_id, song_key, position, note, added_on, added_from` (`similar`, `challenge`, `event`, `catalog`, `chat`, `pinned`). Keys are catalog song_ids. A song is at most once per collection and can be in several.
+- Writes go through the shared lock and the atomic-write helper, and are logged in `log.md`. SCHEMA.md documents both files.
+- **Seeded** on first run (when `index.csv` doesn't exist yet): 🎤 Next event, 🚗 Road trip, 📚 To learn.
+- **Outside songs are added to the catalog automatically** (Neel's decision). Saving a YouTube song that isn't in the catalog stores it straight away as `yt:<video_id>` and starts the existing "Add to catalog" job with status `wishlist`. When the job finishes, the entry is re-keyed to the new `song_id` (same mechanism as relations). Until then its title and links are kept in `STATE_ROOT`.
+
+### 5B.2 📁 Save, on every song row
+- In every view: Suggest Similar (including the 🎯 row), Challenge, Event Planner suggestions, ideas and playlist, Event Feedback, Collections.
+- It opens a bottom sheet listing the (non-archived) collections as tick boxes (ticked = the song is already in it), with **＋ New collection** (name + emoji picker) at the bottom; creating one also saves the song into it.
+- Each tap saves immediately: "Saved to Road trip ✓ · Undo" (or "Removed from …· Undo").
+- The row's 📁 is filled when the song is in at least one collection. Suggest Similar and Challenge rows also show a small 📁 badge with the collections' emoji.
+- An outside song shows the usual "adding…" badge while its catalog job runs; the save itself happens at once.
+
+### 5B.3 Collections tab
+- On Home next to Challenge. Lists the collections: emoji, name, song count, total time (≈ when a song has no duration). Drag ≡ to reorder; **＋ New collection**; archived collections in a folded section.
+- **A collection's page:**
+  - the usual rows (play, ⭐, ↪ Similar with Back, ✎ Edit, 📁), no ♥ (there's no seed to link to);
+  - drag ≡ to reorder (in "my order"); ✕ or swipe left to remove, with Undo (puts it back in the same place, with its note);
+  - a short note per song (tap to edit);
+  - sort: my order / rating / energy / recently added;
+  - **▶ Play all:** the songs in order in the inline player, moving to the next when one ends. Videos that can't be embedded are skipped and marked "Skipped · ↗ open in YouTube". The mini player bar has ⏮ ⏯ ⏭ while browsing;
+  - **📅 Turn into event:** a new Event Planner draft named after the collection (dated a week ahead; change it in ✎ Details) with these songs as the playlist, same order. It opens the planner on it. The collection stays as it is;
+  - **📋 Copy as text / ↗ Share:** a numbered list with karaoke links (and notes), copied, or sent through Telegram's share picker;
+  - **✎ Edit** (rename, change emoji), **🗄 Archive / Unarchive**, **🗑 Delete** (with confirmation; deletes only the list, never the songs).
+- Done's one-line summary counts "N songs saved to collections".
+
+### 5B.4 Chat tools
+- `collection_list()`, `collection_show(name)` (songs plus a ready-to-send numbered list), `collection_add(name, song)`, `collection_remove(name, song)` (song = fuzzy title, song_id or YouTube link; outside links follow the auto-add rule), `collection_create(name, emoji="")`, `collection_rename(old, new, emoji="")`.
+- Collection names are fuzzy ("roadtrip", "road trip", "🚗" → 🚗 Road trip). If unsure, the tool returns the candidates instead of guessing (same for song titles several catalog songs share).
+- `open_app(view="collection", seed=<id or name>)` opens a collection; `view="collections"` the tab.
+
+### 5B.5 Small extras
+- Ranking: `in_collection: 1` in `ranking.yaml` (saving a song is a positive signal), in Suggest Similar / suggest and Event Planner suggestions. 0 turns it off.
+- `catalog_stats` includes collection counts.
+
 ## 6. Data
 
 | Data | Where | Change |
@@ -220,6 +262,7 @@ Default size: 5 from the catalog and 5 from YouTube (`catalog_count`, `youtube_c
 | Mix cache, page stacks, start codes | `STATE_ROOT` (outside the repo) | new |
 | Events | `events/*.md` | same format, plus front-matter fields `time`, `theme`, `instructions`, `parsed_filters`, `status` (draft/planned/performed), and per-song `comment`, `skipped` |
 | Event drafts | `events/*.md` with `status: draft` | autosaved while building |
+| Collections | `collections/index.csv`, `collections/items.csv` | new (§5B) |
 
 Everything in the repo keeps being backed up by the nightly sync.
 

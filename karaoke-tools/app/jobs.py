@@ -15,6 +15,7 @@ from datetime import date
 import audio
 import cache
 import catalog
+import collections_store
 import events
 import feedback
 import lookup
@@ -143,6 +144,9 @@ def _add(job: dict, fields: dict, rating: int | None) -> None:
         moved = events.rekey_all(key, song_id)  # playlists of unfinished events
         if moved:
             _step(job, "events", True, f"{moved} event playlist(s) updated")
+        saved = collections_store.rekey(key, song_id)
+        if saved:
+            _step(job, "collections", True, f"{saved} collection entr{'y' if saved == 1 else 'ies'} updated")
     catalog.review_add(song_id, "mini-app", "unsure-match", TAGS_PENDING)
     if row.get("karaoke_url"):
         analyse(job, song_id, row["karaoke_url"])

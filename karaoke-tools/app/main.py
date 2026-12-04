@@ -4,7 +4,7 @@ Every /api/* request must carry Telegram's signed initData in the
 X-Telegram-Init-Data header (auth.py); anything else gets 401, so opening the
 URL in a normal browser shows the page but no data. The API offers app actions
 only (read the catalog, suggest, like, rate, edit via catalog_upsert, add a
-song): no shell, no file paths, no URL fetching beyond allowlisted YouTube.
+song, events, collections): no shell, no file paths, no URL fetching beyond allowlisted YouTube.
 The static front end in app/static is public; it holds no data.
 """
 
@@ -31,7 +31,7 @@ import vocab  # noqa: E402
 import youtube  # noqa: E402
 from common import is_youtube_url, state_root, telegram_chat_id, telegram_token  # noqa: E402
 
-from . import auth, challenge_api, events_api, jobs, similar  # noqa: E402
+from . import auth, challenge_api, collections_api, events_api, jobs, similar  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 YT_KEY_RE = re.compile(r"^yt:[A-Za-z0-9_-]{11}$")
@@ -70,7 +70,7 @@ def _act(session: str) -> dict | None:
         return None
     with _activity_lock:
         return _activity.setdefault(session, {"likes": {}, "ratings": {}, "added": set(),
-                                              "edited": set(), "seed": ""})
+                                              "edited": set(), "collected": set(), "seed": ""})
 
 
 def _plural(n: int, word: str) -> str:
@@ -94,6 +94,8 @@ def summary(a: dict) -> str:
         parts.append(_plural(len(a["added"]), "song") + " added")
     if a["edited"] - a["added"]:
         parts.append(_plural(len(a["edited"] - a["added"]), "song") + " edited")
+    if a.get("collected"):
+        parts.append(_plural(len(a["collected"]), "song") + " saved to collections")
     if not parts:
         return ""
     line = "Saved " + ", ".join(parts)
@@ -426,7 +428,7 @@ def close(x_app_session: str = Header(default="")):
     with _activity_lock:
         line = summary(a)
         if line:
-            for k in ("likes", "ratings", "added", "edited"):
+            for k in ("likes", "ratings", "added", "edited", "collected"):
                 a[k] = type(a[k])()
     if not line:
         return {"success": True, "sent": False, "reason": "nothing new"}
@@ -437,6 +439,7 @@ def close(x_app_session: str = Header(default="")):
 app = FastAPI(title="KaraokeGayak", docs_url=None, redoc_url=None, openapi_url=None)
 api.include_router(events_api.router)
 api.include_router(challenge_api.router)
+api.include_router(collections_api.router)
 app.include_router(api)
 
 

@@ -186,3 +186,77 @@ test("videoId parses the usual link shapes", () => {
   assert.equal(P.videoId("lsE__bt5FX8"), "lsE__bt5FX8");
   assert.equal(P.videoId("https://example.com/x"), "");
 });
+
+// --- Play all (collections) ---------------------------------------------------------------
+
+const Q = (keys) => keys.map((k) => ({ key: k, url: k.startsWith("none") ? "" : `https://youtu.be/${k.padEnd(11, "x").slice(0, 11)}` }));
+const vid = (k) => k.padEnd(11, "x").slice(0, 11);
+
+test("play all: advances in order and stops at the end", () => {
+  const q = new P.PlayQueue(Q(["a", "b", "c"]));
+  assert.equal(q.start().key, "a");
+  assert.equal(q.hasPrev, false);
+  assert.equal(q.next().key, "b");
+  assert.equal(q.next().key, "c");
+  assert.equal(q.hasNext, false);
+  assert.equal(q.next(), null, "end of the collection");
+  assert.equal(q.current().key, "c", "stays on the last song");
+  assert.equal(q.prev().key, "b");
+  assert.deepEqual(q.position(), { at: 2, of: 3 });
+});
+
+test("play all: skips songs that can't be embedded or have no video, and lists them", () => {
+  const blocked = new Set([vid("b")]);
+  const q = new P.PlayQueue(Q(["none1", "a", "b", "c"]), (id) => blocked.has(id));
+  assert.equal(q.start().key, "a", "no video: skipped");
+  assert.equal(q.next().key, "c", "not embeddable: skipped");
+  assert.deepEqual([...q.skipped].sort(), ["b", "none1"]);
+  assert.equal(q.prev().key, "a", "going back skips it too");
+});
+
+test("play all: a song that fails at play time is skipped from then on", () => {
+  const q = new P.PlayQueue(Q(["a", "b", "c"]));
+  q.start();
+  q.next();
+  q.markBlocked("b");      // the player reported 150 / oEmbed said no
+  assert.equal(q.next().key, "c");
+  assert.equal(q.prev().key, "a");
+  assert.equal(q.jump("b"), null);
+  assert.equal(q.jump("c").key, "c");
+});
+
+test("play all: nothing playable", () => {
+  const q = new P.PlayQueue(Q(["none1", "none2"]));
+  assert.equal(q.start(), null);
+  assert.equal(q.current(), null);
+});
+
+test("play all: the next song loads into the same player (no new tap needed)", () => {
+  const { ctl, players } = setup();
+  players.length = 0;
+  ctl.play(URL1);
+  const loaded = [];
+  players[0].loadVideo = (id) => loaded.push(id);
+  players[0].handlers.onReady();
+  assert.equal(ctl.play(BLOCKED, { reuse: true }), "ready");
+  assert.deepEqual(loaded, ["TnDmK0ujJ-0"]);
+  assert.equal(players.length, 1, "no remount");
+  players[0].handlers.onError(150);   // the new video can't be embedded
+  assert.equal(ctl.state, "fallback");
+  assert.ok(ctl.d.cache.has("TnDmK0ujJ-0"));
+  // Without a ready player it mounts a fresh one.
+  ctl.play(URL1, { reuse: true });
+  assert.equal(players.length, 2);
+});
+
+test("resume plays a paused video again", () => {
+  const { ctl, players } = setup();
+  ctl.play(URL1);
+  let played = 0;
+  players[0].playVideo = () => { played++; };
+  players[0].handlers.onReady();
+  ctl.pause();
+  ctl.resume();
+  assert.equal(players[0].paused, 1);
+  assert.equal(played, 1);
+});

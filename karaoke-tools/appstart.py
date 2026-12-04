@@ -20,7 +20,8 @@ from common import app_url, fail, is_youtube_url, ok, state_root
 
 CODE_TTL = 7 * 24 * 3600
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{8,12}$")
-VIEWS = ("home", "similar", "events", "new_event", "event", "feedback", "challenge")
+VIEWS = ("home", "similar", "events", "new_event", "event", "feedback", "challenge", "collections",
+         "collection")
 MAX_SEED_LEN = 200
 
 
@@ -59,6 +60,10 @@ def get_code(code: str) -> dict | None:
     return {"view": hit["view"], "seed": hit.get("seed", ""), "url": hit.get("url", "")}
 
 
+def collections_label(c: dict | None) -> str:
+    return tg.clip(f"{c['emoji']} {c['name']}".strip(), 80) if c else ""
+
+
 def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
     view = (view or "").strip().lower()
     seed, url = (seed or "").strip(), (url or "").strip()
@@ -78,6 +83,17 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
         ev = events.load(seed)
     elif view == "event":
         return fail("invalid_input", "view=event needs seed = the event id (file name without .md).")
+    coll = None
+    if view == "collection":
+        import collections_store
+        if not seed:
+            return fail("invalid_input", "view=collection needs seed = the collection id or name.")
+        r = collections_store.resolve(seed)
+        if not r["found"]:
+            return fail("ambiguous" if r["ambiguous"] else "not_found",
+                        f"No single collection matches '{seed}'.", candidates=r["candidates"])
+        coll = r["collection"]
+        seed = coll["collection_id"]
     if url and not is_youtube_url(url):
         return fail("url_not_allowed", "url must be a YouTube link.")
     if len(seed) > MAX_SEED_LEN:
@@ -90,7 +106,8 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
     text = {"similar": f"Similar to {tg.clip(seed or url, 80)}", "home": "KaraokeGayak",
             "events": "Your events", "new_event": "Plan a new event",
             "event": f"Event: {name}", "feedback": f"Feedback: {name}",
-            "challenge": "🎤 Today's challenge"}[view]
+            "challenge": "🎤 Today's challenge", "collections": "📁 Your collections",
+            "collection": f"📁 {collections_label(coll)}"}[view]
     r = tg.send_web_app_button(text, "🎵 Open", f"{base}/?start={code}")
     if not r["success"]:
         return r | {"sent": False, "code": code}
