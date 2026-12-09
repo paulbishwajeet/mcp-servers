@@ -49,3 +49,11 @@ excerpt_chars = 600
 weekly_size = 25
 cfp_days = 30
 footer_stats = true         # the "42 collected · 17 duplicates ..." line; turn off once you trust it
+poll = "auto"               # "auto" = a poll only when the Mini App isn't set up; "true" / "false" to force
+
+[app]
+url = ""                    # your Tailscale Funnel HTTPS address for the Mini App, e.g. "https://mac.tailnet.ts.net:8443/"
+
+[retention]
+text_days = 30              # after this, unsaved items with no feedback lose their stored text (the row stays)
+log_max_mb = 5              # state/logs/radar.log rolls over to radar.log.1 past this size

@@ -299,8 +299,51 @@ def collect(cfg: Config, only: list[str] | None = None, force: bool = False) -> 
     kv_set_commit(con, "last_collect", now)
     rescore(cfg, con)
     L.log(cfg, f"collect {stats} errors={len(errors)} sources={len(todo)}/{len(sources)}")
-    return {"sources_run": len(todo), "sources_total": len(sources), **stats, "errors": errors,
-            "discovered": discovered}
+    out = {"sources_run": len(todo), "sources_total": len(sources), **stats, "errors": errors,
+           "discovered": discovered}
+    last_prune = L.parse_iso(L.kv_get(con, "last_prune"))
+    if not last_prune or (L.now_utc() - last_prune).total_seconds() >= 86400:
+        out["pruned"] = prune(cfg)
+    return out
+
+
+# ================================================================== retention
+
+def _rotate_log(cfg: Config) -> bool:
+    log = cfg.state / "logs" / "radar.log"
+    limit = float(cfg.section("retention")["log_max_mb"]) * 1024 * 1024
+    if log.exists() and log.stat().st_size > limit:
+        log.replace(log.with_name("radar.log.1"))   # replaces any older .1; the next L.log starts a fresh file
+        return True
+    return False
+
+
+def prune(cfg: Config) -> dict:
+    """Drop stored text of old items nobody kept, so radar.db stays small.
+
+    Only `text` and the "fulltext" key of `extra` are cleared; the row (url, title, scores,
+    status, judged, feedback) stays, so dedupe and learned weights keep working."""
+    con = L.db(cfg)
+    cutoff = L.iso(L.now_utc() - timedelta(days=int(cfg.section("retention")["text_days"])))
+    pruned = 0
+    rows = con.execute("SELECT id, text, extra FROM items WHERE first_seen<? AND coalesce(feedback,0)=0 "
+                       "AND (coalesce(text,'')!='' OR extra LIKE '%\"fulltext\"%')", (cutoff,)).fetchall()
+    for r in rows:
+        ex = json.loads(r["extra"] or "{}")
+        if ex.get("saved") or ex.get("idea"):
+            continue
+        had_full = ex.pop("fulltext", None) is not None
+        if not (r["text"] or had_full):
+            continue
+        con.execute("UPDATE items SET text='', extra=? WHERE id=?", (json.dumps(ex), r["id"]))
+        pruned += 1
+    L.kv_set(con, "last_prune", L.iso(L.now_utc()))
+    con.commit()
+    if pruned:
+        con.execute("VACUUM")
+    rotated = _rotate_log(cfg)
+    L.log(cfg, f"prune items={pruned} cutoff={cutoff} log_rotated={rotated}")
+    return {"items": pruned, "log_rotated": rotated}
 
 
 def kv_set_commit(con, k, v):
@@ -577,12 +620,20 @@ def publish(cfg: Config, mode: str, picks: list[dict], post_angle: str = "", top
 
     secrets = L.load_secrets(cfg)
     collect_polls(cfg, force=True)
-    msg_ids = L.tg_send(secrets, text)
+    app_url = cfg.raw.get("app", {}).get("url", "").strip()
+    did_next = (con.execute("SELECT coalesce(max(id),0)+1 FROM digests").fetchone()[0])
+    markup = None
+    if app_url:
+        markup = {"inline_keyboard": [[{"text": "📰 Open Radar", "web_app": {"url": f"{app_url}?d={did_next}"}}]]}
+    msg_ids = L.tg_send(secrets, text, reply_markup=markup)
     poll_id = None
-    if len(poll_rows) >= 2:
+    poll_mode = str(cfg.raw.get("digest", {}).get("poll", "auto"))
+    want_poll = poll_mode == "true" or (poll_mode == "auto" and not app_url)
+    if want_poll and len(poll_rows) >= 2:
         label = L.day_label(L.local_day(cfg))
         poll_id = L.tg_poll(secrets, f"Radar {label}: which were worth your time? (unticked = not useful)",
                             [f"{n}. {r['title']}" for n, r in enumerate(poll_rows, 1)])
+    stats["post_angle"] = _clean(post_angle, 280) if mode == "daily" else ""
     did = _record_digest(con, mode, msg_ids, poll_id, poll_rows, stats)
     today = L.local_day(cfg).date().isoformat()
     picked = {r["id"] for r in rows}
@@ -708,31 +759,62 @@ def edit_interest(cfg: Config, action: str, topic: str) -> dict:
     return {"success": True, "topic": topic, "now": where}
 
 
-def save(cfg: Config, n: int, which: str = "reading") -> dict:
+def _mark(con, item_id: int, key: str) -> bool:
+    """Set a flag in the item's extra json; returns False if it was already set."""
+    r = con.execute("SELECT extra FROM items WHERE id=?", (item_id,)).fetchone()
+    ex = json.loads(r["extra"] or "{}")
+    if ex.get(key):
+        return False
+    ex[key] = L.iso(L.now_utc())
+    con.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(ex), item_id))
+    con.commit()
+    return True
+
+
+def save_item(cfg: Config, item_id: int) -> dict:
     con = L.db(cfg)
-    it = resolve_number(con, n)
-    if not it:
-        return {"success": False, "error": f"no item {n} in the latest digest"}
+    r = con.execute("SELECT * FROM items WHERE id=?", (int(item_id),)).fetchone()
+    if not r:
+        return {"success": False, "error": f"no item #{item_id}"}
+    it = dict(r)
+    if not _mark(con, it["id"], "saved"):
+        return {"success": True, "already": True, "title": it["title"]}
     day = L.local_day(cfg).date().isoformat()
     why = (json.loads(it["judged"] or "{}") or {}).get("why", "")
-    if which == "reading":
-        L.append_line(cfg, cfg.reading_list, f"- [ ] {day} [{it['title']}]({it['url']}) · {it['source_name']}"
-                      + (f": {why}" if why else ""))
-        return {"success": True, "saved_to": "reading list", "title": it["title"]}
-    return {"success": True, "item": it}
+    L.append_line(cfg, cfg.reading_list, f"- [ ] {day} [{it['title']}]({it['url']}) · {it['source_name']}"
+                  + (f": {why}" if why else ""))
+    return {"success": True, "saved_to": "reading list", "title": it["title"]}
 
 
-def add_idea(cfg: Config, n: int, angle: str) -> dict:
+def idea_item(cfg: Config, item_id: int, angle: str) -> dict:
     if not cfg.ideas_file:
         return {"success": False, "error": "ideas_file is not set in config.toml [paths]"}
     con = L.db(cfg)
-    it = resolve_number(con, n)
-    if not it:
-        return {"success": False, "error": f"no item {n} in the latest digest"}
+    r = con.execute("SELECT * FROM items WHERE id=?", (int(item_id),)).fetchone()
+    if not r:
+        return {"success": False, "error": f"no item #{item_id}"}
+    it = dict(r)
     angle = _clean(angle, 300) or (json.loads(it["judged"] or "{}") or {}).get("why", "")
     day = L.local_day(cfg).date().isoformat()
     L.append_line(cfg, cfg.ideas_file, f"- {day} [{it['title']}]({it['url']}) ({it['source_name']}): {angle}")
+    _mark(con, it["id"], "idea")
     return {"success": True, "saved_to": str(cfg.ideas_file), "title": it["title"], "angle": angle}
+
+
+def save(cfg: Config, n: int) -> dict:
+    con = L.db(cfg)
+    it = resolve_number(con, n)
+    if not it:
+        return {"success": False, "error": f"no item {n} in the latest digest"}
+    return save_item(cfg, it["id"])
+
+
+def add_idea(cfg: Config, n: int, angle: str) -> dict:
+    con = L.db(cfg)
+    it = resolve_number(con, n)
+    if not it:
+        return {"success": False, "error": f"no item {n} in the latest digest"}
+    return idea_item(cfg, it["id"], angle)
 
 
 def add_link(cfg: Config, url: str, note: str = "") -> dict:
@@ -785,8 +867,74 @@ def status(cfg: Config) -> dict:
                                       "ORDER BY abs(adj) DESC LIMIT 12")]
     return {"last_collect": L.kv_get(con, "last_collect"), "items_total": q("SELECT count(*) FROM items"),
             "new_this_week": q("SELECT count(*) FROM items WHERE first_seen>=?", week),
-            "waiting_to_judge": len(candidates(cfg, con, "daily")),
+            "queued_for_next_digest": len(candidates(cfg, con, "daily")),
+            "note": "Queued items are judged automatically by the 7 AM digest run; "
+                    "Neel never has to judge or rate anything.",
             "delivered_this_week": q("SELECT count(*) FROM items WHERE status='delivered' AND first_seen>=?", week),
             "failing_feeds": failing, "learned_weights": w,
             "spend_today_usd": L.spend_today(L.load_secrets(cfg)),
-            "budget_usd": cfg.section("gate")["daily_budget_usd"]}
+            "budget_usd": cfg.section("gate")["daily_budget_usd"],
+            "db_size_mb": round(sum(p.stat().st_size for p in cfg.state.glob("radar.db*")) / 1048576, 2)}
+
+
+# ================================================================== Mini App views (no LLM)
+
+def _card(it: dict, n: int | None = None) -> dict:
+    ex = json.loads(it.get("extra") or "{}")
+    j = json.loads(it.get("judged") or "null") or {}
+    return {"id": it["id"], "n": n, "title": it["title"], "url": it["url"], "source": it["source_name"],
+            "group": it["source_group"], "published": it["published"], "prescore": it["prescore"],
+            "reasons": json.loads(it.get("reasons") or "[]"), "keywords": json.loads(it.get("keywords") or "[]"),
+            "status": it["status"], "tag": j.get("tag"), "why": j.get("why"), "current": j.get("current"),
+            "useful": j.get("useful"), "feedback": it.get("feedback") or 0,
+            "saved": bool(ex.get("saved")), "idea": bool(ex.get("idea")), "mentions": it.get("mentions") or 1,
+            "excerpt": L.clean_untrusted(it.get("text") or "", 280)}
+
+
+def app_today(cfg: Config, digest_id: int | None = None) -> dict:
+    con = L.db(cfg)
+    d = (con.execute("SELECT * FROM digests WHERE id=?", (digest_id,)).fetchone() if digest_id
+         else con.execute("SELECT * FROM digests ORDER BY id DESC LIMIT 1").fetchone())
+    if not d:
+        return {"success": True, "digest": None, "items": []}
+    rows = con.execute("SELECT di.n, i.* FROM digest_items di JOIN items i ON i.id=di.item_id "
+                       "WHERE di.digest_id=? ORDER BY di.n", (d["id"],)).fetchall()
+    stats = json.loads(d["stats"] or "{}")
+    return {"success": True, "digest": {"id": d["id"], "day": d["day"], "mode": d["mode"],
+                                        "post_angle": stats.get("post_angle", "")},
+            "items": [_card(dict(r), r["n"]) for r in rows]}
+
+
+def app_week(cfg: Config, limit: int = 80) -> dict:
+    """Everything worth a look from the last 7 days that wasn't in a digest: rate these to teach the scoring."""
+    con = L.db(cfg)
+    since = L.iso(L.now_utc() - timedelta(days=7))
+    rows = con.execute("SELECT * FROM items WHERE first_seen>=? AND status IN ('new','judged') "
+                       "AND source_group!='cfp' AND prescore>=? ORDER BY feedback=0 DESC, prescore DESC LIMIT ?",
+                       (since, cfg.section("score")["min_prescore"] - 1, limit)).fetchall()
+    return {"success": True, "items": [_card(dict(r)) for r in rows],
+            "cfps": upcoming_cfps(cfg, con)}
+
+
+def app_feedback(cfg: Config, item_id: int, verdict: str) -> dict:
+    v = {"up": 1, "down": -1, "clear": 0}.get(verdict)
+    if v is None:
+        return {"success": False, "error": "verdict must be up, down or clear"}
+    con = L.db(cfg)
+    res = L.apply_feedback(cfg, con, int(item_id), v)
+    if res.get("success"):
+        rescore(cfg, con)
+    return res
+
+
+def app_interests(cfg: Config) -> dict:
+    con = L.db(cfg)
+    learned = L.learned_weights(con)
+    tiers: dict[str, dict] = {}
+    for t in L.load_profile(cfg):
+        tier = tiers.setdefault(t.tier, {"name": t.tier, "weight": t.weight, "terms": []})
+        tier["terms"].append({"name": t.name, "learned": round(learned.get(("keyword", t.name), 0.0), 2)})
+    srcs = [{"id": s.id, "name": s.name, "weight": s.weight, "learned": round(learned.get(("source", s.id), 0.0), 2)}
+            for s in L.load_sources(cfg) if s.enabled]
+    srcs.sort(key=lambda s: -(s["weight"] + s["learned"]))
+    return {"success": True, "tiers": sorted(tiers.values(), key=lambda t: -t["weight"]), "sources": srcs}

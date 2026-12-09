@@ -10,6 +10,7 @@
   radar.py status                 counts, failing feeds, learned weights, spend today
   radar.py telegram-test          send one test message to your chat
   radar.py init                   create the database and check the wiki files
+  radar.py app-menu               put a "Radar" button (opens the Mini App) next to the chat's text box
 
 Env: RADAR_HOME (default ~/.hermes/profiles/radar), RADAR_CONFIG (default $RADAR_HOME/radar-wiki/config.toml)
 """
@@ -139,6 +140,19 @@ def main(argv):
         return 0
     if cmd == "init":
         return cmd_init(cfg, args)
+    if cmd == "app-menu":
+        url = cfg.raw.get("app", {}).get("url", "").strip()
+        if not url.startswith("https://"):
+            print("Set [app] url = \"https://...\" in config.toml first (your Tailscale Funnel address).")
+            return 1
+        s = L.load_secrets(cfg)
+        if not s.get("TELEGRAM_CHAT_ID", "").isdigit():
+            print("TELEGRAM_CHAT_ID in secrets/radar.env is empty or not a number. Put your numeric Telegram id there.")
+            return 1
+        L.tg_call(s, "setChatMenuButton", {"chat_id": int(s["TELEGRAM_CHAT_ID"]),
+                                           "menu_button": {"type": "web_app", "text": "Radar", "web_app": {"url": url}}})
+        print(f"menu button set: {url}")
+        return 0
     print(f"unknown command {cmd}\n{__doc__}")
     return 2
 

@@ -58,6 +58,7 @@ DEFAULTS = {
     "digest": {"max_items_daily": 5, "fulltext_top": 8, "fulltext_chars": 3000,
                "excerpt_chars": 600, "footer_stats": True, "timezone": "America/Los_Angeles",
                "weekly_size": 25, "cfp_days": 30},
+    "retention": {"text_days": 30, "log_max_mb": 5},
 }
 
 
@@ -126,6 +127,7 @@ def load_secrets(cfg: Config) -> dict:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
+            v = re.split(r"\s+#", v, maxsplit=1)[0] if not v.strip().startswith("#") else ""
             out[k.strip()] = v.strip().strip('"').strip("'")
     for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "OPENROUTER_API_KEY"):
         if os.environ.get(k):
@@ -613,7 +615,7 @@ def tg_call(secrets: dict, method: str, payload: dict) -> dict:
     token = secrets.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN missing in secrets/radar.env")
-    if method in ("getUpdates", "setWebhook", "deleteWebhook"):
+    if method in ("getUpdates", "setWebhook", "deleteWebhook", "setMyCommands", "deleteMyCommands"):
         raise RuntimeError(f"{method} is not allowed: the gateway owns incoming updates")
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/{method}",
@@ -628,8 +630,9 @@ def tg_call(secrets: dict, method: str, payload: dict) -> dict:
     return data["result"]
 
 
-def tg_send(secrets: dict, text: str) -> list[int]:
-    """Send HTML text to the one allowed chat, split at 4,000 chars on line breaks."""
+def tg_send(secrets: dict, text: str, reply_markup: dict | None = None) -> list[int]:
+    """Send HTML text to the one allowed chat, split at 4,000 chars on line breaks.
+    reply_markup (e.g. the Open Radar button) goes on the last chunk."""
     chat = secrets.get("TELEGRAM_CHAT_ID")
     if not chat:
         raise RuntimeError("TELEGRAM_CHAT_ID missing in secrets/radar.env")
@@ -641,8 +644,10 @@ def tg_send(secrets: dict, text: str) -> list[int]:
             chunk = ""
         chunk += line + "\n"
     if chunk.strip():
-        ids.append(tg_call(secrets, "sendMessage", {"chat_id": chat, "text": chunk, "parse_mode": "HTML",
-                                                    "disable_web_page_preview": True})["message_id"])
+        payload = {"chat_id": chat, "text": chunk, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        ids.append(tg_call(secrets, "sendMessage", payload)["message_id"])
     return ids
 
 

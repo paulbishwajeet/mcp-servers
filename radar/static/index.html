@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Radar</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --bg2: var(--tg-theme-secondary-bg-color, #f2f2f7);
+    --fg: var(--tg-theme-text-color, #111111);
+    --muted: var(--tg-theme-hint-color, #8a8a8e);
+    --link: var(--tg-theme-link-color, #2a7ae2);
+    --accent: var(--tg-theme-button-color, #2a7ae2);
+    --accent-fg: var(--tg-theme-button-text-color, #ffffff);
+    --good: #2e9d5b; --bad: #d64545;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg2); color: var(--fg);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid rgba(127,127,127,.15); }
+  nav { display: flex; }
+  nav button { flex: 1; padding: 12px 4px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; }
+  nav button.on { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+  main { padding: 10px 10px 80px; max-width: 720px; margin: 0 auto; }
+  .note { color: var(--muted); font-size: 13px; padding: 4px 6px 10px; }
+  .angle { background: var(--bg); border-radius: 12px; padding: 12px; margin-bottom: 10px; font-size: 14px; }
+  .angle b { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+  .card { background: var(--bg); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .meta { color: var(--muted); font-size: 12px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tag { background: var(--bg2); border-radius: 6px; padding: 1px 6px; color: var(--fg); }
+  .title { font-weight: 650; font-size: 16px; margin: 4px 0 6px; color: var(--fg); text-decoration: none; display: block; }
+  .why { font-size: 14px; margin-bottom: 8px; }
+  .excerpt { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn { border: 1px solid rgba(127,127,127,.25); background: var(--bg); color: var(--fg); border-radius: 10px;
+         padding: 8px 12px; font: inherit; font-size: 14px; min-width: 44px; }
+  .btn.up.on { background: var(--good); color: #fff; border-color: var(--good); }
+  .btn.down.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+  .btn.done { opacity: .55; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  textarea, input[type=text] { width: 100%; border: 1px solid rgba(127,127,127,.3); border-radius: 10px; padding: 8px;
+         background: var(--bg); color: var(--fg); font: inherit; margin: 6px 0; }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 6px 8px; }
+  .term { display: flex; align-items: center; justify-content: space-between; background: var(--bg);
+          padding: 8px 10px; border-bottom: 1px solid rgba(127,127,127,.12); }
+  .term:first-of-type { border-radius: 12px 12px 0 0; } .term:last-of-type { border-radius: 0 0 12px 12px; border-bottom: 0; }
+  .term .l { font-size: 12px; color: var(--muted); margin-left: 6px; }
+  .term .row .btn { padding: 4px 10px; }
+  #reader { position: fixed; inset: 0; background: var(--bg); z-index: 10; overflow: auto; padding: 14px 16px 90px; display: none; }
+  #reader pre { white-space: pre-wrap; font: 16px/1.55 Georgia, "Iowan Old Style", serif; margin: 0; }
+  #reader .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); padding: 10px;
+                 border-top: 1px solid rgba(127,127,127,.2); display: flex; gap: 6px; justify-content: center; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: rgba(0,0,0,.8);
+           color: #fff; padding: 8px 14px; border-radius: 20px; font-size: 14px; display: none; z-index: 20; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <nav>
+    <button data-tab="today" class="on">Today</button>
+    <button data-tab="week">This week</button>
+    <button data-tab="interests">Interests</button>
+  </nav>
+</header>
+<main id="main"><div class="empty">Loading…</div></main>
+<div id="reader"></div>
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
