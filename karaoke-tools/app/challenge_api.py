@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 import catalog
 import challenge
 import feedback
+import versions
 
 from . import similar
 
@@ -24,7 +25,7 @@ def recent_dates() -> list[str]:
 
 def view(ch: dict) -> dict:
     songs = catalog.load_songs()
-    by_id = {r["song_id"]: r for r in songs}
+    by_id, fam = {r["song_id"]: r for r in songs}, versions.families(songs)
     rel = feedback.load_relations()
     pr = challenge.progress(ch, songs)
     marks = {i["song_key"]: i for i in pr["items"]}
@@ -32,13 +33,15 @@ def view(ch: dict) -> dict:
     for p in ch["picks"]:
         row = by_id.get(marks[p["song_key"]]["catalog_id"]) or by_id.get(similar.added_keys.get(p["song_key"], ""))
         it = {"group": "catalog" if row else "outside", "section": p["section"], "song_key": p["song_key"],
-              "catalog_id": row["song_id"] if row else "", "title": row["title"] if row else p["title"],
+              "catalog_id": row["song_id"] if row else "", "title": versions.display_title(row) if row else p["title"],
               "film": (row or p)["film"], "karaoke_url": (row["karaoke_url"] if row else "") or p["karaoke_url"],
               "video_url": p.get("original_url", ""), "karaoke": "found", "reasons": p["reason"],
               "refresh": p.get("refresh", False), "seed_key": p.get("seed_key", ""),
               "seed_title": p.get("seed_title", ""), "rated": marks[p["song_key"]]["rated"]}
         for k in ("year", "singers", "status", "energy", "tempo_class", "my_rating", "my_key_change"):
             it[k] = row[k] if row else ""
+        if row:
+            it |= versions.family_out(row, fam)
         it["liked"] = bool(it["seed_key"]) and any(feedback.is_liked(it["seed_key"], k, rel)
                                                     for k in {p["song_key"], it["catalog_id"]} if k)
         items.append(it)

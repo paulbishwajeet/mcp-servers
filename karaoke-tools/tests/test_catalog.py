@@ -113,7 +113,8 @@ def test_enum_rejection_lists_allowed_values(wiki, field, value):
     ("energy", 6), ("energy", "high"), ("singalong", 0), ("year", 1800),
     ("my_key_change", "+15"), ("bpm", "fast"), ("added_on", "27/10/2026"),
     ("needs_review", "maybe"), ("karaoke_url", "https://vimeo.com/1"),
-    ("karaoke_alt_urls", ["https://youtu.be/aaaaaaaaaaa"] * 1 + ["https://www.youtube.com/watch?v=bbbbbbbbbbb", "https://youtu.be/ccccccccccc"]),
+    ("karaoke_alt_urls", ["https://youtu.be/aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+                              "https://youtu.be/ccccccccccc", "https://youtu.be/ddddddddddd"]),
     ("emotion", "Very Sad Feeling!"), ("lyrics_file", "lyrics/other.txt"),
 ])
 def test_type_and_range_rejection(wiki, field, value):

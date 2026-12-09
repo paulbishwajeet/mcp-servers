@@ -21,7 +21,7 @@ from common import app_url, fail, is_youtube_url, ok, state_root
 CODE_TTL = 7 * 24 * 3600
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{8,12}$")
 VIEWS = ("home", "similar", "events", "new_event", "event", "feedback", "challenge", "collections",
-         "collection")
+         "collection", "tracks")
 MAX_SEED_LEN = 200
 
 
@@ -94,6 +94,19 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
                         f"No single collection matches '{seed}'.", candidates=r["candidates"])
         coll = r["collection"]
         seed = coll["collection_id"]
+    track_title = ""
+    if view == "tracks":  # the player for a catalog song, with 🔄 Find other tracks open
+        import tracks
+        import versions
+        if not seed:
+            return fail("invalid_input", "view=tracks needs seed = the song (song_id or title).")
+        s = tracks.resolve(seed)
+        if not s["success"] or not s["row"]:
+            return fail("not_found", f"'{seed}' isn't in the catalog.")
+        seed, track_title = s["row"]["song_id"], versions.display_title(s["row"])
+        if s["version"] != versions.norm(s["row"]["version"]):  # "<song> unplugged" with no such row yet
+            url = ""
+            seed = f"{seed}#{s['version']}"
     if url and not is_youtube_url(url):
         return fail("url_not_allowed", "url must be a YouTube link.")
     if len(seed) > MAX_SEED_LEN:
@@ -107,7 +120,8 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
             "events": "Your events", "new_event": "Plan a new event",
             "event": f"Event: {name}", "feedback": f"Feedback: {name}",
             "challenge": "🎤 Today's challenge", "collections": "📁 Your collections",
-            "collection": f"📁 {collections_label(coll)}"}[view]
+            "collection": f"📁 {collections_label(coll)}",
+            "tracks": f"🔄 Karaoke tracks for {tg.clip(track_title, 80)}"}[view]
     r = tg.send_web_app_button(text, "🎵 Open", f"{base}/?start={code}")
     if not r["success"]:
         return r | {"sent": False, "code": code}

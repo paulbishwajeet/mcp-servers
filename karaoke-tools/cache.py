@@ -112,3 +112,50 @@ def karaoke_many(songs: list[tuple[str, str]]) -> list[dict | None]:
                 store[k] = {"at": now, "track": track}
             catalog.atomic_write(path, json.dumps(store, ensure_ascii=False))
     return [results.get(k) for k in keys]
+
+
+# --- embeddable (oEmbed) ------------------------------------------------------------------
+
+EMBED_TTL = 30 * 24 * 3600
+
+
+def _embed_path():
+    return _dir("embed") / "embed.json"
+
+
+def embed_status(video_id: str) -> bool | None:
+    """True / False (the uploader blocked embedding) when known, else None.
+    Written by the app's /api/embeddable, read by alternate-track searches."""
+    hit = (_read(_embed_path()) or {}).get(video_id)
+    if not hit or time.time() - hit.get("at", 0) > EMBED_TTL:
+        return None
+    return hit.get("ok")
+
+
+def set_embed_status(video_id: str, value: bool | None) -> None:
+    if value is None or not video_id:
+        return
+    with locks.LOCK:
+        data = _read(_embed_path()) or {}
+        data[video_id] = {"ok": bool(value), "at": time.time()}
+        catalog.atomic_write(_embed_path(), json.dumps(data, ensure_ascii=False))
+
+
+# --- alternate karaoke tracks (tracks.py) -----------------------------------------------------
+
+ALTERNATES_TTL = 24 * 3600
+
+
+def _alt_path(key: str):
+    return _dir("alternates") / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.json"
+
+
+def alternates_get(key: str) -> dict | None:
+    hit = _read(_alt_path(key))
+    return hit if hit and time.time() - hit.get("at", 0) < ALTERNATES_TTL else None
+
+
+def alternates_put(key: str, items: list[dict]) -> dict:
+    data = {"at": time.time(), "items": items}
+    _write(_alt_path(key), data)
+    return data

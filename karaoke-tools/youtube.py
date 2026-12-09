@@ -302,8 +302,12 @@ def karaoke_find(title: str, film: str = "", singers: str = "", max_results: int
     if not index:
         notes.append("Channel index is empty or missing; run channel_index_refresh.")
     candidates = match_index(index, title, film, singers, max_results)
+    locked = _locked_rows(title, film)
+    if locked:
+        notes.append("Neel picked the karaoke track of " + ", ".join(l["song_id"] for l in locked)
+                     + " by hand (karaoke_locked): don't replace it with these candidates.")
     if candidates and candidates[0]["score"] >= STRONG_INDEX_SCORE:
-        return ok(candidates=candidates, used_search=False, notes=notes)
+        return ok(candidates=candidates, used_search=False, notes=notes, locked=locked)
 
     query = " ".join(p for p in (title, film, "karaoke") if p)
     try:
@@ -312,14 +316,26 @@ def karaoke_find(title: str, film: str = "", singers: str = "", max_results: int
     except Exception as e:
         if candidates:
             notes.append(f"YouTube search failed ({classify_error(str(e))}); index matches only.")
-            return ok(candidates=candidates, used_search=False, notes=notes)
-        return fail(classify_error(str(e)), str(e), candidates=[])
+            return ok(candidates=candidates, used_search=False, notes=notes, locked=locked)
+        return fail(classify_error(str(e)), str(e), candidates=[], locked=locked)
     found = rank_search_results(info.get("entries") or [], title, film, singers, max_results)
     seen = {c["url"] for c in found}
     merged = found + [c for c in candidates if c["url"] not in seen]
     merged.sort(key=lambda c: (c["source"] == "index" and c["score"] >= STRONG_INDEX_SCORE,
                                c["score"]), reverse=True)
-    return ok(candidates=merged[:max_results], used_search=True, query=query, notes=notes)
+    return ok(candidates=merged[:max_results], used_search=True, query=query, notes=notes, locked=locked)
+
+
+def _locked_rows(title: str, film: str = "") -> list[dict]:
+    """Catalog rows of this title whose karaoke track Neel chose by hand."""
+    try:
+        rows = catalog.load_songs()
+    except Exception:
+        return []
+    t, f = catalog.slugify(title), catalog.slugify(film)
+    return [{"song_id": r["song_id"], "karaoke_url": r["karaoke_url"]} for r in rows
+            if r["karaoke_locked"] == "true" and catalog.slugify(r["title"]) == t
+            and (not f or not r["film"] or catalog.slugify(r["film"]) == f)]
 
 
 def _info_fields(info: dict, url: str) -> dict:
@@ -434,7 +450,8 @@ def check_links(limit: int = 50, offset: int = 0) -> dict:
         status = res.get("availability", "")
         if res["success"] and status in ("public", "unlisted", ""):
             continue
-        item = {"song_id": r["song_id"], "title": r["title"], "url": r["karaoke_url"]}
+        item = {"song_id": r["song_id"], "title": r["title"], "url": r["karaoke_url"],
+                "locked": r["karaoke_locked"] == "true"}
         if res["success"]:  # reachable but e.g. needs_auth / premium_only / subscriber_only
             dead.append(item | {"status": status, "error": ""})
         elif res["error_code"] in ERROR_STATUS or res["error_code"] in ("invalid_url",
@@ -560,8 +577,15 @@ def video_version(video_title: str) -> str:
     return next((tag for tag, words in VERSION_TAGS.items() if any(w in t for w in words)), "")
 
 
-def _row_version(title: str) -> str:
-    m = re.search(r"\((unplugged|remix|piano|reprise)\)", (title or "").lower())
+def _row_version(row) -> str:
+    """A catalog row's version ("" for the original): the version column, or a
+    "(Piano)"-style suffix left in the title. Accepts a row or a bare title."""
+    if isinstance(row, dict):
+        v = (row.get("version") or "").strip().lower()
+        if v and v != "original":
+            return v
+        row = row.get("title", "")
+    m = re.search(r"\((unplugged|remix|piano|reprise)\)", (row or "").lower())
     return m.group(1) if m else ""
 
 
@@ -609,7 +633,7 @@ def playlist_triage(url: str, offset: int = 0, limit: int = 50) -> dict:
             item["note"] = "Several titles separated by ||: may be a medley."
         scored = sorted(((match_score(s["title"], text), s) for s in songs),
                         key=lambda x: -x[0])
-        same_version = [(sc, s) for sc, s in scored if _row_version(s["title"]) == version]
+        same_version = [(sc, s) for sc, s in scored if _row_version(s) == version]
         best = same_version[0] if same_version else (0.0, None)
         any_best = (scored or [(0.0, None)])[0]
         if best[1] is not None and best[0] >= MATCH_SCORE:
@@ -853,7 +877,8 @@ def _find_seed(song: str, url: str, seed: str, film: str = "") -> tuple[dict | N
     for i, e in enumerate(info.get("entries") or []):
         vid, title = (e or {}).get("id") or "", (e or {}).get("title") or ""
         low = unicodedata.normalize("NFKC", title).lower()
-        if not VIDEO_ID_RE.match(vid) or any(w in low for w in SEED_SKIP_WORDS):
+        asked = unicodedata.normalize("NFKC", song).lower()  # "... (Unplugged)" wants the unplugged video
+        if not VIDEO_ID_RE.match(vid) or any(w in low and w not in asked for w in SEED_SKIP_WORDS):
             continue
         if title_score(song, title) < 60:  # a different song entirely
             continue
@@ -981,7 +1006,7 @@ def youtube_mix(song: str = "", url: str = "", seed: str = "karaoke", source: st
                 return 0
             return 10 if fuzz.ratio(normalize_title(e["film"]), normalize_title(row["film"])) >= 85 else -5
         scored = sorted(((match_score(s["title"], text) + film_adj(s)
-                          + (1 if _row_version(s["title"]) == want_version else 0), s) for s in songs),
+                          + (1 if _row_version(s) == want_version else 0), s) for s in songs),
                         key=lambda x: -x[0])
         if scored and scored[0][0] >= MATCH_SCORE:
             sc, s = scored[0]

@@ -134,3 +134,15 @@ def test_collection_files_match_schema():
     files = section("Files")
     assert "`collections/index.csv`" in files and "`collections/items.csv`" in files
     assert vocab.COLLECTION_NUMERIC <= set(vocab.COLLECTION_COLUMNS) | set(vocab.COLLECTION_ITEM_COLUMNS)
+
+
+def test_rejected_file_and_versions_in_schema():
+    sec = section("`rejected.csv` columns")
+    m = re.search(r"`(song_id[^`]*)`", sec)
+    assert [c.strip() for c in m.group(1).split(",")] == vocab.REJECTED_COLUMNS
+    assert "`catalog/rejected.csv`" in section("Files")
+    table = song_table()
+    assert table["version"][0] == "enum" and table["version_of"][0] == "slug"
+    assert table["karaoke_locked"][0] == "bool"
+    assert f"Up to {vocab.MAX_ALT_URLS} backup links" in table["karaoke_alt_urls"][1]
+    assert "Display" in section("Versions") or "display" in section("Versions")

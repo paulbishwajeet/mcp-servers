@@ -38,6 +38,7 @@ import feedback
 import locks
 import suggest
 import tg
+import versions
 import youtube
 from common import app_url, fail, log, ok, state_root
 
@@ -151,18 +152,20 @@ def catalog_picks(day: str, count: int, songs: list[dict], history: list[dict]) 
     stale = lambda r: r["song_id"] in recent_ch or r["song_id"] in recent_ev  # noqa: E731
     ordered = [r for r in pool if not stale(r)] + [r for r in pool if stale(r)]
 
-    picks, per_singer, eras = [], {}, set()
+    picks, per_singer, eras, fams = [], {}, set(), set()
 
     def take(r, why, refresh=False):
         for s in _singers(r):
             per_singer[s] = per_singer.get(s, 0) + 1
         eras.add(r["era"])
-        picks.append({"song_key": r["song_id"], "title": r["title"], "film": r["film"], "section": "catalog",
+        fams.add(versions.family_key(r))
+        picks.append({"song_key": r["song_id"], "title": versions.display_title(r), "film": r["film"], "section": "catalog",
                       "reason": why, "refresh": refresh, "seed_key": "", "seed_title": "",
                       "karaoke_url": r["karaoke_url"], "original_url": ""})
 
-    def ok_singer(r):
-        return all(per_singer.get(s, 0) < MAX_PER_SINGER for s in _singers(r))
+    def ok_singer(r):  # ... and one version of a song per challenge
+        return all(per_singer.get(s, 0) < MAX_PER_SINGER for s in _singers(r)) \
+            and versions.family_key(r) not in fams
 
     def reason(r):
         if rating(r) is None:

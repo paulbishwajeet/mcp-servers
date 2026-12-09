@@ -252,6 +252,40 @@ When Neel comes across a song he really likes, he saves it into a named collecti
 - Ranking: `in_collection: 1` in `ranking.yaml` (saving a song is a positive signal), in Suggest Similar / suggest and Event Planner suggestions. 0 turns it off.
 - `catalog_stats` includes collection counts.
 
+## 5C. Alternate tracks and versions **[added 2026-12-08]**
+
+Two problems from real use: the karaoke track picked automatically is often poor (bad audio, wrong key, no lyrics on screen, cut short), and many songs have an Unplugged, Remix, Reprise, Lo-fi or female/male version that is a different song to sing.
+
+### 5C.1 🔄 Find other tracks (in the player)
+- At the bottom of the player overlay, next to ↗ Open in YouTube; for catalog songs, outside songs and the 🎯 row.
+- Search (`tracks.alternates`, also the chat tool `karaoke_alternates(song, version=None, limit=12)`): the Anil Chauhan index plus `"<title> karaoke"`, `"<title> <film> karaoke"` and, when a version is wanted, `"<title> <version> karaoke"`, merged by video id. Same yt-dlp flat search as `karaoke_find`; nothing is downloaded.
+- Each result: video id, title, channel, duration, views, upload year, embeddable (from the shared oEmbed cache when known), detected version, hints (`with lyrics` / `scrolling lyrics`, `HD`, `female/male version`), ✓ known channel (Anil Chauhan and every channel a saved track came from), ▶ current / backup.
+- Ranked: known channels, then the wanted version, then duration close to the song's (20-second steps), then views. Dropped: other songs, jukeboxes and medleys, anything over 15 min, shorts, and videos rejected for this song. The current track is always in the list.
+- The raw search is cached per song for 24 h (`STATE_ROOT/cache/alternates`); filtering and ranking run on every read, so a 👎 or a new main track shows at once. **Refresh** searches again.
+- The sheet under the player: filter chips **All · Same version · Unplugged · Remix · Other**, **⏮ Prev / ⏭ Next** with "3 of 12", the list. Tapping a result plays it in the same player (normal fallback rules: not embeddable → ↗ Open in YouTube).
+- Per result:
+  - **✅ Use this track**: it becomes `karaoke_url`; the old main moves to the front of `karaoke_alt_urls` (max 3); `karaoke_channel` and `duration_sec` update; `karaoke_locked=true`; a background job re-measures bpm/key/energy/duration (the row shows "re-analysing…"). With `my_key_change` set, it is kept and a "check key" row goes to review.csv. Toast: "Saved as main track for … ✓ · Undo"; Undo restores the previous links and measured numbers (a re-analysis that finishes after an Undo is discarded).
+  - **➕ Save as backup**: newest first in `karaoke_alt_urls`, main unchanged.
+  - **👎 Bad track**: hidden from this song's searches for good (`catalog/rejected.csv`), with Undo.
+  - For an outside song, ✅ Use this track saves the track for its "Add to catalog" job, starting the job (status wishlist) when none is running; a job already running switches to it when it finishes.
+- **Paste a link** row at the bottom: a YouTube link found elsewhere becomes a result with the same three actions (replaces pasting it into Edit).
+- A track typed into ✎ Edit counts as hand-picked too (`karaoke_locked`).
+- **Backups** in the player header when `karaoke_alt_urls` isn't empty: **Karaoke · Backup 1 · Backup 2 · Original**.
+- **Locked tracks are sticky:** `catalog_upsert` keeps a locked `karaoke_url` unless the call passes `karaoke_locked` too; `karaoke_find` lists locked rows of that title (`locked`); `check_links` still reports a locked track that died (`locked: true`).
+
+### 5C.2 Versions are their own rows
+- Decision: a version is its own catalog row linked to the original (`version`, `version_of`), not a tab of the original's player: it has its own track, tempo, key, energy, rating, status and history. Its player has the usual Karaoke / Original pair (the Original tab searches for the unplugged/remix video itself).
+- `version`: `original` (empty), `unplugged`, `remix`, `reprise`, `lofi`, `female`, `male`, `sad`, `live`, `mashup`, `cover`. `title` is stored without the suffix; every display adds it ("Pal Pal Dil Ke Paas (Unplugged)"): app rows, chat replies, event files, Copy as text.
+- id: base id + version (`pal-pal-dil-ke-paas-1973-unplugged`). Rows from before versions keep their ids (`…-unplugged-1973`); `catalog_get` finds them by the new-style id too.
+- Lyrics: a version without its own file uses the base song's.
+- `versions.detect_version(title)` (keyword rules, case-insensitive; karaoke/lyrics/HD noise ignored; words of the song's own title ignored, so "DJ Waley Babu" isn't a remix).
+- Created from: **➕ Save as Unplugged version** in Find other tracks (when a result's version differs from the song's): copies film, year, singers, music director, lyricist, language, voice type and tags from the base, status wishlist, then the analyse job; again for the same version updates that row. Adding by name ("add Pal Pal Dil Ke Paas unplugged") or by a link whose title names a version creates the linked version row instead of a duplicate.
+- Rows: a version chip (`Unplugged`); on the base song "+1 version", tap to list and play them.
+- Suggestions (`suggest`, Similar, Challenge): never two versions of a song in one list; the best-ranked one is shown with "also: Unplugged". A version with no ♥/👍/👎 relations of its own borrows its base song's at half weight.
+- Tonight's list (`suggest(exclude=…)`): singing any version excludes them all. Events and collections treat versions as separate songs.
+- `open_app(view="tracks", seed=<song>)` opens the player with Find other tracks open ("<song> unplugged" opens the search for that version).
+- Migration: `migrate.py` adds the columns; `migrate.py --versions [--apply]` moves "(Unplugged)"-style title suffixes of older rows into `version`/`version_of` (medleys and mashups untouched; ids unchanged).
+
 ## 6. Data
 
 | Data | Where | Change |

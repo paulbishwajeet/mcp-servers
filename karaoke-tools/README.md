@@ -113,12 +113,14 @@ enforces each one:
 | `appstart.py` | `open_app`: start codes and the 🎵 Open button |
 | `events.py` | Event files for the Event Planner: parse/rewrite, summary, warnings, suggestions, auto-order, finish |
 | `collections_store.py` | Collections: `collections/*.csv`, fuzzy names, re-keying outside songs, Turn into event, the `collection_*` tools |
-| `app/` | The Mini App: FastAPI server (`main.py`, `auth.py`, `similar.py`, `jobs.py`, `events_api.py`, `challenge_api.py`, `collections_api.py`, `add_job.py`) and the static front end (`static/`) |
+| `versions.py` | Song versions: `detect_version`, title suffixes, display titles, families (a base song and its versions) |
+| `tracks.py` | Alternate karaoke tracks: search + ranking (`karaoke_alternates`), Use / backup / reject / undo, Save as version, `catalog/rejected.csv` |
+| `app/` | The Mini App: FastAPI server (`main.py`, `auth.py`, `similar.py`, `jobs.py`, `events_api.py`, `challenge_api.py`, `collections_api.py`, `tracks_api.py`, `add_job.py`, `track_job.py`) and the static front end (`static/`) |
 | `setup_menu_button.py` | Sets the bot's menu button to open the app |
 | `challenge.py` | Daily practice challenge: picking, `challenges/<date>.json`, the chat message, settings, the launchd plist |
 | `challenge_job.py` | What launchd runs daily (`send`); also `install` (write + load the job) and `plist` |
 | `launchd/com.bishpaul.karaoke-app.plist` | Keeps the app server running |
-| `migrate.py` | One-time songs.csv upgrade (adds `my_rating`, `rated_on`) |
+| `migrate.py` | songs.csv upgrade (adds `my_rating`, `rated_on`, then `version`, `version_of`, `karaoke_locked`); `--versions [--apply]` moves old "(Unplugged)" title suffixes into `version` |
 | `common.py` | Env config, result shape, path and URL checks |
 | `try_tool.py` | CLI: run any tool outside MCP |
 
@@ -767,9 +769,13 @@ pending ⭐ rating is applied.
 Session state lives in `STATE_ROOT`, outside the repo.
 
 **Upgrading an existing wiki:** stop the gateway, then run
-`WIKI_ROOT=… venv/bin/python migrate.py` once. It adds the empty `my_rating`
-and `rated_on` columns and changes nothing else; running it again does
-nothing. Until then, catalog tools return `schema_mismatch` with this hint.
+`WIKI_ROOT=… venv/bin/python migrate.py` once. It adds the empty `my_rating`,
+`rated_on`, `version`, `version_of` and `karaoke_locked` columns and changes
+nothing else; running it again does nothing. Until then, catalog tools return
+`schema_mismatch` with this hint. Then `migrate.py --versions` lists the rows
+whose title still carries a version ("Tum Se Hi (Unplugged)") and
+`migrate.py --versions --apply` moves it into `version`/`version_of` (see
+[Alternate tracks and versions](#alternate-tracks-and-versions)).
 
 ## Mini App
 
@@ -823,7 +829,8 @@ chat agent (Hermes) ── open_app ──▶ "Similar to X  [🎵 Open]"  (web_
   Mix" at the ends. Re-opening a seed within 24 h is instant.
 - **Each row:** the title opens the player (karaoke track, an **Original**
   tab, fullscreen; **Open in YouTube** when the uploader blocks embedding,
-  i.e. player error 101/150 or oEmbed 401). Below it: film · year · singer, a
+  i.e. player error 101/150 or oEmbed 401; **🔄 Find other tracks** and
+  the Backup tabs, see [Alternate tracks and versions](#alternate-tracks-and-versions)). Below it: film · year · singer, a
   status badge, an energy bar and tempo. Then ♥, ⭐ (1–10 wheel with Clear),
   ↪ Similar (drill down; the native Back button returns with results and
   scroll position, and a breadcrumb shows the path), ✎ Edit, and ⓘ Why (the
@@ -922,6 +929,10 @@ id per app open) groups activity for the close summary.
 | `GET /karaoke/find?title=&film=` | karaoke candidates for the edit sheet |
 | `GET /embeddable?url=` | oEmbed check (false = embedding blocked) |
 | `GET /original?title=&film=` | the original video, for the player's Original tab |
+| `GET /tracks?key=&title=&film=&version=&refresh=` | 🔄 alternate karaoke tracks for a song (`title` needed for `yt:` keys) |
+| `POST /tracks/use` · `/tracks/backup` · `/tracks/version` | `{key, url, channel, duration_sec, title, film, version}` → `{reply, undo_token, job_id, row}`; an outside song starts (or feeds) its add job |
+| `POST /tracks/reject` · `/tracks/unreject` · `/tracks/undo` · `/tracks/link` | 👎 Bad track · its Undo · Undo of Use/backup `{token}` · a pasted link as a result row |
+| `GET /tracks/resolve?ref=` | the song for `open_app(view="tracks")` |
 | `POST /session/close` | sends the one-line summary |
 | `GET /vocab` | allowed values for the edit sheet |
 | `GET /events` | `{upcoming, past}` |
@@ -1104,6 +1115,61 @@ growing. Spec §5B.
 venv/bin/python try_tool.py collection_add '{"name": "road trip", "song": "Pal Pal Dil Ke Paas"}'
 venv/bin/python try_tool.py collection_show '{"name": "road trip"}'
 ```
+
+## Alternate tracks and versions
+
+Spec §5C. Two everyday problems: the karaoke track picked automatically is
+often poor, and an Unplugged / Remix / Reprise / Lo-fi / female or male version
+is really a different song to sing.
+
+**In the player:** **🔄 Find other tracks** opens a sheet under the video:
+filter chips (All · Same version · Unplugged · Remix · Other), **⏮ Prev /
+⏭ Next** with "3 of 12", and the ranked list. Tap a result to play it in the
+same player. Each one offers **✅ Use this track** (main; the old main becomes
+Backup 1, bpm/key/energy re-measured in the background, "Undo" in the toast),
+**➕ Save as backup**, and **👎 Bad track** (never shown again for this song).
+A result in another version offers **➕ Save as Unplugged version** instead.
+**Paste a link** at the bottom takes a YouTube link found elsewhere. The player
+header shows **Karaoke · Backup 1 · Backup 2 · Original** once a song has
+backups.
+
+**Chat tools:**
+- **`karaoke_alternates(song, version="", limit=12, refresh=false)`**: the
+  ranked list (song = song_id, title, or "<title> unplugged"). Sources: the
+  Anil Chauhan index plus `"<title> karaoke"`, `"<title> <film> karaoke"` and
+  `"<title> <version> karaoke"` (the `karaoke_find` search, no downloads).
+  Dropped: other songs, jukeboxes/medleys, > 15 min, shorts, rejected videos.
+  Ranked: known channels (Anil Chauhan + channels of saved tracks), the
+  wanted version, duration within 20 s steps of the song's, views. Searches
+  are cached 24 h per song.
+- **`karaoke_set_track(song, url, role="main"|"backup")`**: as the buttons;
+  returns `undo_token` (the app's Undo).
+- **`karaoke_reject(song, url, reason="")`**: hide a video for that song
+  (`catalog/rejected.csv`).
+- **`open_app(view="tracks", seed=<song>)`**: the player with the sheet open.
+
+**Hand-picked tracks are sticky.** Use this track (and a link typed into ✎
+Edit) sets `karaoke_locked=true`. `catalog_upsert` then keeps `karaoke_url`
+unless the call passes `karaoke_locked` too (with a warning), `karaoke_find`
+returns `locked` rows for that title, and `check_links` still reports a dead
+locked link (`locked: true`).
+
+**Versions are their own rows** (`version`, `version_of`; SCHEMA.md
+"Versions"). The title is stored plain and shown with the suffix everywhere:
+"Pal Pal Dil Ke Paas (Unplugged)". New ids are the base id plus the version
+(`pal-pal-dil-ke-paas-1973-unplugged`); older rows keep theirs, and
+`catalog_get` finds them by the new-style id. A version without lyrics uses the
+base song's. `catalog_upsert` turns a title such as "Pal Pal Dil Ke Paas
+unplugged" or "Tum Se Hi (Unplugged)" into a linked version row (copying film,
+year, singers, music director, lyricist and tags from the base) instead of a
+duplicate, and the add job does the same when the chosen karaoke video's title
+names a version (`versions.detect_version`).
+
+Song rows show a version chip, and "+1 version" on the base song (tap to list
+and play). Suggestion lists (`suggest`, Similar, Challenge) show one version
+per song, with "also: Unplugged"; a version with no relations of its own uses
+its base song's at half weight; `suggest(exclude=…)` with any version excludes
+them all. Events and collections treat versions as separate songs.
 
 ## Environment variables
 

@@ -22,6 +22,7 @@ import feedback
 import locks
 import suggest
 import tg
+import versions
 from common import is_youtube_url
 
 from . import instructions, similar
@@ -52,8 +53,9 @@ def _require_editable(ev: dict):
         raise HTTPException(status_code=409, detail="This event is performed: only feedback can change.")
 
 
-def _item(s: dict, row: dict | None, warnings: list[str]) -> dict:
-    base = {"key": s["key"], "catalog_id": row["song_id"] if row else "", "title": row["title"] if row else s["title"],
+def _item(s: dict, row: dict | None, warnings: list[str], fam: dict | None = None) -> dict:
+    base = {"key": s["key"], "catalog_id": row["song_id"] if row else "",
+            "title": versions.display_title(row) if row else s["title"],
             "outcome": s["outcome"], "comment": s["comment"], "skipped": s["skipped"],
             "key_change": s["key_change"], "notes": s["notes"], "warnings": warnings,
             "karaoke_url": (row["karaoke_url"] if row else "") or (s["link"] if is_youtube_url(s["link"]) else ""),
@@ -61,6 +63,7 @@ def _item(s: dict, row: dict | None, warnings: list[str]) -> dict:
     if row:
         base |= {k: row[k] for k in ("film", "year", "singers", "status", "energy", "tempo_class",
                                      "my_rating", "voice_type", "duration_sec")}
+        base |= versions.family_out(row, fam or {})
     else:
         base |= {"film": "", "year": "", "singers": "", "status": "", "energy": "", "tempo_class": "",
                  "my_rating": "", "voice_type": "", "duration_sec": ""}
@@ -68,13 +71,14 @@ def _item(s: dict, row: dict | None, warnings: list[str]) -> dict:
 
 
 def view(ev: dict) -> dict:
-    by_id = {r["song_id"]: r for r in catalog.load_songs()}
+    songs = catalog.load_songs()
+    by_id, fam = {r["song_id"]: r for r in songs}, versions.families(songs)
     past = events.past_performances(exclude_id=ev["id"])
     recent = events.weights()["event"]["recent_days"]
     items = []
     for s in ev["songs"]:
         row = by_id.get(s["key"]) or by_id.get(similar.added_keys.get(s["key"], ""))
-        items.append(_item(s, row, events.song_warnings(ev, s, row, past, recent)))
+        items.append(_item(s, row, events.song_warnings(ev, s, row, past, recent), fam))
     m = ev["meta"]
     return {"success": True, "id": ev["id"],
             "meta": {"name": m.get("event") or ev["id"], "date": m.get("date", ""), "time": m.get("time", ""),

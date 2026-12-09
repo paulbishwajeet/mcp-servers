@@ -21,8 +21,7 @@
   <div id="player" class="overlay" hidden>
     <div class="player-box">
       <div class="player-tabs">
-        <button type="button" data-tab="karaoke" class="tab">Karaoke</button>
-        <button type="button" data-tab="original" class="tab">Original</button>
+        <span id="player-tabset" class="tabset"></span>
         <span class="grow"></span>
         <button type="button" id="player-fs" class="icon" title="Fullscreen" aria-label="Fullscreen">⛶</button>
         <button type="button" id="player-min" class="icon" title="Keep playing below the list" aria-label="Minimise">▾</button>
@@ -44,8 +43,13 @@
           <button type="button" class="icon q-next" aria-label="Next song">⏭</button>
           <span class="q-pos"></span>
         </div>
-        <button type="button" id="player-open" class="btn secondary">↗ Open in YouTube</button>
+        <div class="foot-buttons">
+          <button type="button" id="player-tracks" class="btn secondary">🔄 Find other tracks</button>
+          <button type="button" id="player-open" class="btn secondary">↗ Open in YouTube</button>
+        </div>
       </div>
+      <!-- 🔄 alternate karaoke tracks: audition, pick, save as backup or version -->
+      <div id="tracks" class="tracks" hidden></div>
       <div class="mini-ctl">
         <div id="mini-title" class="mini-title"></div>
         <div class="q-ctl">

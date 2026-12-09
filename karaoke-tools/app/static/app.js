@@ -276,7 +276,8 @@ function pinnedRow(v, p) {
     onclick: () => reseed(v, a.song_id, a.title) }, a.title, el("span", { class: "sub", text: ` ${[a.film, a.year].filter(Boolean).join(" · ")}` }))));
   const row = el("div", { class: "item pinned" },
     el("div", { class: "pin", text: "🎯 Your song" }),
-    el("div", { class: "top" }, primaryUrl(p) ? titleLink(v, p) : el("div", { class: "title", text: p.title }), collBadge(p), badge),
+    el("div", { class: "top" }, primaryUrl(p) ? titleLink(v, p) : el("div", { class: "title", text: p.title }), collBadge(p), badge,
+      jobBadge(p), versionChips(v, p)),
     el("div", { class: "sub", text: [p.film, p.year, singers(p.singers)].filter(Boolean).join(" · ") }),
     p.karaoke === "none" ? el("div", { class: "nokaraoke" },
       el("span", { class: "badge warn", text: "No karaoke track found" }),
@@ -356,7 +357,7 @@ function renderItem(v, it) {
   const row = el("div", { class: "item" },
     el("div", { class: "top" },
       titleLink(v, it),
-      done, collBadge(it), badge),
+      done, collBadge(it), badge, jobBadge(it), versionChips(v, it)),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers)].filter(Boolean).join(" · ") }),
     why,
     el("div", { class: "bottom" },
@@ -644,7 +645,7 @@ $("edit-form").addEventListener("submit", async (e) => {
       const changed = Object.fromEntries(Object.entries(all).filter(([k, val]) => val !== (row[k] || "")));
       if (!Object.keys(changed).length) { closeSheet("edit"); return; }
       const r = await api(`/api/song/${encodeURIComponent(row.song_id)}`, { method: "PUT", body: { fields: changed } });
-      Object.assign(it, { title: r.row.title, film: r.row.film, year: r.row.year, singers: r.row.singers,
+      Object.assign(it, { title: r.display_title || r.row.title, film: r.row.film, year: r.row.year, singers: r.row.singers,
         status: r.row.status, energy: r.row.energy, tempo_class: r.row.tempo_class, my_rating: r.row.my_rating,
         karaoke_url: r.row.karaoke_url });
       refresh(v, it);
@@ -783,10 +784,11 @@ function openPlayer(it, v, opts = {}) {
     else stopQueue();
   }
   const keepMini = opts.queued && $("player").classList.contains("mini") && !$("player").hidden;
-  playerCtx = { it, v, karaoke: it.karaoke_url || "", original: it.video_url || "", queued: !!opts.queued };
-  const kt = document.querySelector('[data-tab="karaoke"]');
-  kt.disabled = !playerCtx.karaoke;
-  kt.textContent = playerCtx.karaoke ? "Karaoke" : "No karaoke";
+  playerCtx = { it, v, karaoke: it.karaoke_url || "", original: it.video_url || "", queued: !!opts.queued,
+    backups: altList(it.karaoke_alt_urls) };
+  if (tracksCtx && tracksCtx.it !== it) closeTracks();
+  renderTabs();
+  if (it.catalog_id && it.karaoke_alt_urls === undefined) loadBackups(playerCtx);
   $("player").hidden = false;
   if (!keepMini) {
     $("player").classList.remove("mini");
@@ -799,17 +801,47 @@ function openPlayer(it, v, opts = {}) {
   playTab(playerCtx.karaoke ? "karaoke" : "original");
 }
 
-async function playTab(tab) {
+const altList = (v) => (Array.isArray(v) ? v : String(v || "").split(";")).map((u) => u.trim()).filter(Boolean);
+
+// Karaoke · Backup 1 · Backup 2 · Original: a saved backup is one tap away.
+function renderTabs() {
+  const ctx = playerCtx;
+  if (!ctx) return;
+  const tabs = [["karaoke", ctx.karaoke ? "Karaoke" : "No karaoke", !ctx.karaoke]];
+  ctx.backups.forEach((_, i) => tabs.push([`backup${i}`, `Backup ${i + 1}`, false]));
+  tabs.push(["original", "Original", false]);
+  fill($("player-tabset"), tabs.map(([k, label, off]) => el("button", { type: "button", "data-tab": k,
+    class: `tab${ctx.tab === k ? " on" : ""}`, disabled: off, onclick: () => { if (playerCtx) playTab(k); } }, label)));
+}
+
+async function loadBackups(ctx) {
+  try {
+    const s = await api(`/api/song/${encodeURIComponent(ctx.it.catalog_id)}`);
+    ctx.it.karaoke_alt_urls = altList(s.row.karaoke_alt_urls);
+    if (ctx !== playerCtx) return;
+    ctx.backups = ctx.it.karaoke_alt_urls.slice();
+    renderTabs();
+  } catch (_) { /* the Karaoke and Original tabs still work */ }
+}
+
+function tabUrl(ctx, tab) {
+  if (tab === "karaoke" || tab === "original") return ctx[tab];
+  if (tab.startsWith("backup")) return ctx.backups[+tab.slice(6)] || "";
+  return ctx.tryUrl || "";   // "try": a track from 🔄 Find other tracks
+}
+
+async function playTab(tab, tryLabel) {
   const ctx = playerCtx;
   ctx.tab = tab;
   for (const b of document.querySelectorAll(".player-tabs .tab")) b.classList.toggle("on", b.dataset.tab === tab);
   $("player-fallback").hidden = true;
   $("player-frame").hidden = false;
   $("player-loading").hidden = false;
-  const label = ctx.it.title + (tab === "original" ? " · original" : " · karaoke");
+  const label = ctx.it.title + (tab === "original" ? " · original" : tab === "try" ? ` · ${tryLabel || "trying"}`
+    : tab.startsWith("backup") ? ` · backup ${+tab.slice(6) + 1}` : " · karaoke");
   $("player-title").textContent = label;
   $("mini-title").textContent = label;
-  let url = ctx[tab];
+  let url = tabUrl(ctx, tab);
   ctx.current = url;
   setOpenButtons(url);
   if (!url && tab === "original") {
@@ -846,6 +878,7 @@ function setOpenButtons(url) {
 }
 
 function closePlayer() {
+  closeTracks();
   stopQueue();
   player.stop();   // pauses and removes the player
   playerCtx = null;
@@ -871,8 +904,8 @@ function expandPlayer() {
   updateChrome();
 }
 
-for (const b of document.querySelectorAll(".player-tabs .tab")) b.onclick = () => { if (!b.disabled && playerCtx) playTab(b.dataset.tab); };
 $("player-close").onclick = closePlayer;
+$("player-tracks").onclick = () => { if ($("tracks").hidden) openTracks(false); else closeTracks(); };
 $("player-min").onclick = minimisePlayer;
 $("mini-expand").onclick = expandPlayer;
 $("mini-close").onclick = closePlayer;
@@ -883,6 +916,307 @@ $("player-fs").onclick = () => {
   else if (WA && WA.requestFullscreen) WA.requestFullscreen();
 };
 $("player").addEventListener("click", (e) => { if (e.target.id === "player" && !$("player").classList.contains("mini")) closePlayer(); });
+
+// --- 🔄 Find other tracks (spec: Alternate tracks and versions) ------------------------------------
+// A sheet under the player: audition other karaoke uploads of the song with
+// ⏮ / ⏭, then ✅ Use this track, ➕ Save as backup (or as a new Unplugged/...
+// version) or 👎 Bad track. Undo restores the previous main track.
+
+const reanalysing = {};   // song_id -> job_id while its new track is measured
+let tracksCtx = null;     // {it, v, key, version, data, filter, idx, extra, error}
+const VFILTERS = [["all", "All"], ["same", "Same version"], ["unplugged", "Unplugged"], ["remix", "Remix"], ["other", "Other"]];
+const VERSION_SUFFIX = /\s*\((Unplugged|Remix|Reprise|Lo-fi|Female Version|Male Version|Sad Version|Live|Mashup|Cover)\)\s*$/;
+
+const plainTitle = (it) => (it.title || "").replace(VERSION_SUFFIX, "");
+const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
+const fmtViews = (n) => (!n ? "" : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M views`
+  : n >= 1e3 ? `${Math.round(n / 1e3)}K views` : `${n} views`);
+
+function trackKey(it) {
+  const vid = KG.videoId(it.karaoke_url) || KG.videoId(it.video_url);
+  return it.catalog_id || (/^yt:/.test(it.song_key || "") ? it.song_key : "") || (/^yt:/.test(it.key || "") ? it.key : "")
+    || (vid ? `yt:${vid}` : "");
+}
+
+function jobBadge(it) {
+  return it.catalog_id && reanalysing[it.catalog_id] ? el("span", { class: "badge adding", text: "re-analysing…" }) : null;
+}
+
+async function openTracks(refresh, version) {
+  const ctx = playerCtx;
+  if (!ctx) return;
+  const it = ctx.it;
+  const key = trackKey(it);
+  if (!key) return toast("This song has no YouTube link to start from");
+  if (!tracksCtx || tracksCtx.it !== it)
+    tracksCtx = { it, v: ctx.v, key, version: version || "", data: null, filter: "all", idx: -1, extra: [], error: "" };
+  const t = tracksCtx;
+  t.error = "";
+  if (refresh) t.data = null;
+  $("tracks").hidden = false;
+  $("player").classList.add("tracks-open");
+  $("player-tracks").textContent = "▴ Hide other tracks";
+  renderTracks();
+  try {
+    const d = await api(`/api/tracks?${qs({ key, title: it.catalog_id ? "" : plainTitle(it), film: it.film || "",
+      version: t.version, refresh: refresh ? "true" : "" })}`);
+    if (tracksCtx !== t) return;
+    const playing = (trackList()[t.idx] || {}).url;
+    t.data = d;
+    t.idx = playing ? trackList().findIndex((r) => r.url === playing) : -1;
+    if (d.job && d.song.song_id && d.job.kind === "reanalyse" && !reanalysing[d.song.song_id])
+      followReanalyse(t.v, t.it, d.song.song_id, d.job.job_id, true);
+  } catch (e) {
+    if (tracksCtx !== t) return;
+    t.error = e.message;
+  }
+  renderTracks();
+}
+
+function closeTracks() {
+  $("tracks").hidden = true;
+  $("player").classList.remove("tracks-open");
+  $("player-tracks").textContent = "🔄 Find other tracks";
+}
+
+function wantedVersion() {
+  const d = tracksCtx && tracksCtx.data;
+  return d ? (d.wanted_version || d.song.version || "original") : "original";
+}
+
+function trackList() {
+  const t = tracksCtx;
+  if (!t || !t.data) return [];
+  const want = wantedVersion();
+  const seen = new Set();
+  return [...t.extra, ...t.data.results].filter((r) => {
+    if (seen.has(r.video_id)) return false;
+    seen.add(r.video_id);
+    if (t.filter === "same") return r.version === want;
+    if (t.filter === "unplugged" || t.filter === "remix") return r.version === t.filter;
+    if (t.filter === "other") return r.version !== want && !["unplugged", "remix"].includes(r.version);
+    return true;
+  });
+}
+
+function renderTracks() {
+  const t = tracksCtx;
+  if (!t) return;
+  const d = t.data;
+  const list = trackList();
+  const pos = t.idx >= 0 ? `${t.idx + 1} of ${list.length}` : (d ? `${list.length} track${list.length === 1 ? "" : "s"}` : "");
+  const body = !d ? (t.error ? el("p", { class: "error", text: t.error }) : el("div", { class: "empty loading" }, "Searching YouTube… "))
+    : el("div", { class: "tracks-list" }, list.length ? list.map((r, i) => trackRow(r, i, list))
+      : el("div", { class: "empty", text: "No tracks match this filter" }));
+  fill($("tracks"),
+    el("div", { class: "tracks-head" },
+      el("b", { text: d ? `Tracks · ${d.song.display_title}` : "Karaoke tracks" }),
+      el("span", { class: "grow" }),
+      el("button", { type: "button", class: "link small", onclick: () => openTracks(true, t.version) }, "Refresh")),
+    el("div", { class: "tracks-filters" }, VFILTERS.map(([k, label]) => el("button", { type: "button",
+      class: `chip${t.filter === k ? " on" : ""}`, onclick: () => { t.filter = k; t.idx = -1; renderTracks(); } }, label))),
+    el("div", { class: "tracks-nav" },
+      el("button", { type: "button", class: "btn secondary small", disabled: !list.length || t.idx <= 0, onclick: () => stepTrack(-1) }, "⏮ Prev"),
+      el("span", { class: "q-pos", text: pos }),
+      el("button", { type: "button", class: "btn secondary small", disabled: !list.length || t.idx >= list.length - 1,
+        onclick: () => stepTrack(1) }, "⏭ Next")),
+    body,
+    d ? pasteRow(t) : null,
+    d && d.notes && d.notes.length ? el("p", { class: "hint", text: d.notes.join(" · ") }) : null);
+  const on = $("tracks").querySelector(".track.on");
+  if (on) on.scrollIntoView({ block: "nearest" });
+}
+
+function trackRow(r, i, list) {
+  const t = tracksCtx;
+  const song = t.data.song;
+  const want = wantedVersion();
+  const inCatalog = !!song.song_id;
+  const badges = [];
+  if (r.current) badges.push(el("span", { class: "badge ready", text: "▶ current" }));
+  if (r.backup) badges.push(el("span", { class: "badge", text: "backup" }));
+  if (r.version !== want) badges.push(el("span", { class: "badge ver", text: r.version_label || r.version }));
+  if (r.known_channel) badges.push(el("span", { class: "badge known", text: "✓ known channel" }));
+  for (const h of r.hints || []) badges.push(el("span", { class: "badge", text: h }));
+  if ((r.sources || []).includes("link")) badges.push(el("span", { class: "badge", text: "pasted" }));
+  if (r.embeddable === false || blocked(r.url)) badges.push(el("span", { class: "badge warn", text: "↗ YouTube only" }));
+  const asVersion = inCatalog && r.version !== want && r.version !== "original";
+  const act = (label, fn, cls) => el("button", { type: "button", class: `btn small ${cls || "secondary"}`,
+    onclick: (e) => { e.stopPropagation(); fn(r); } }, label);
+  // Actions on the selected row (tap a result to play it and act on it).
+  const acts = r.current || i !== t.idx ? [] : [
+    asVersion ? act(`➕ Save as ${r.version_label} version`, saveAsVersion, "") : act("✅ Use this track", useTrack, ""),
+    inCatalog && !r.backup && !asVersion ? act("➕ Save as backup", backupTrack) : null,
+    act("👎 Bad track", rejectTrack, "secondary bad")];
+  return el("div", { class: `track${i === t.idx ? " on" : ""}` },
+    el("a", { class: "title", href: "#", onclick: (e) => { e.preventDefault(); auditionTrack(i); } },
+      i === t.idx ? "▶ " : "", r.title),
+    el("div", { class: "sub", text: [r.channel, fmtDur(r.duration_sec), fmtViews(r.views), r.year].filter(Boolean).join(" · ") }),
+    badges.length ? el("div", { class: "badges" }, badges) : null,
+    acts.length ? el("div", { class: "track-acts" }, acts) : null);
+}
+
+function auditionTrack(i) {
+  const t = tracksCtx;
+  const list = trackList();
+  const r = list[i];
+  if (!r || !playerCtx) return;
+  t.idx = i;
+  playerCtx.tryUrl = r.url;
+  playTab(r.current ? "karaoke" : "try", `trying ${i + 1} of ${list.length}${r.channel ? " · " + r.channel : ""}`);
+  renderTracks();
+}
+
+function stepTrack(dir) {
+  const t = tracksCtx;
+  const n = trackList().length;
+  if (!n) return;
+  auditionTrack(Math.max(0, Math.min(n - 1, (t.idx < 0 ? (dir > 0 ? -1 : 1) : t.idx) + dir)));
+}
+
+function trackBody(r) {
+  const it = tracksCtx.it;
+  return { key: tracksCtx.key, url: r.url, title: plainTitle(it), film: it.film || "", channel: r.channel || "",
+    duration_sec: r.duration_sec || null, video_title: r.title };
+}
+
+// The row and the player pick up the new links (and the Backups tabs).
+function applyTrackRow(it, v, row) {
+  it.karaoke_url = row.karaoke_url;
+  it.karaoke_alt_urls = altList(row.karaoke_alt_urls);
+  it.catalog_id = it.catalog_id || row.song_id;
+  if (playerCtx && playerCtx.it === it) {
+    playerCtx.karaoke = row.karaoke_url;
+    playerCtx.backups = it.karaoke_alt_urls.slice();
+    if (playerCtx.tab === "try" && KG.videoId(playerCtx.tryUrl) === KG.videoId(row.karaoke_url)) playerCtx.tab = "karaoke";
+    renderTabs();
+  }
+  if (v) refresh(v, it);
+}
+
+function followReanalyse(v, it, songId, jobId, quiet) {
+  reanalysing[songId] = jobId;
+  if (v) refresh(v, it);
+  pollJob(jobId).then((j) => {
+    delete reanalysing[songId];
+    const note = (j.steps || []).map((s) => s.note).filter(Boolean).pop() || "";
+    if (!quiet || j.status !== "done") toast(j.status === "done" ? `Re-analysed ✓ ${note}` : `⚠️ Re-analyse failed: ${j.error || note}`);
+    if (v) refresh(v, it);
+  });
+}
+
+async function useTrack(r) {
+  const t = tracksCtx;
+  try {
+    const res = await api("/api/tracks/use", { method: "POST", body: trackBody(r) });
+    haptic();
+    if (res.row) applyTrackRow(t.it, t.v, res.row);
+    toast(res.reply, res.undo_token ? () => undoTrack(t, res.undo_token) : null);
+    if (res.row && res.job_id) followReanalyse(t.v, t.it, res.row.song_id, res.job_id);
+    else if (!res.row && res.job_id && !adding[trackKey(t.it)]) followAdd(t.v, t.it, res.job_id);
+    if (res.row) openTracks(false, t.version);
+  } catch (e) { fail(e); }
+}
+
+async function backupTrack(r) {
+  const t = tracksCtx;
+  try {
+    const res = await api("/api/tracks/backup", { method: "POST", body: trackBody(r) });
+    haptic();
+    if (res.row) applyTrackRow(t.it, t.v, res.row);
+    toast(res.reply, res.undo_token ? () => undoTrack(t, res.undo_token) : null);
+    openTracks(false, t.version);
+  } catch (e) { fail(e); }
+}
+
+async function undoTrack(t, token) {
+  try {
+    const res = await api("/api/tracks/undo", { method: "POST", body: { token } });
+    applyTrackRow(t.it, t.v, res.row);
+    toast(res.reply);
+    if (tracksCtx === t) openTracks(false, t.version);
+  } catch (e) { fail(e); }
+}
+
+async function saveAsVersion(r) {
+  const t = tracksCtx;
+  try {
+    const res = await api("/api/tracks/version", { method: "POST", body: Object.assign(trackBody(r), { version: r.version }) });
+    haptic();
+    toast(res.reply);
+    if (res.row) {
+      const fam = (t.it.family || []).filter((m) => m.song_id !== res.row.song_id);
+      fam.push({ song_id: res.row.song_id, title: res.row.title, version: res.row.version, label: res.row.version_label,
+        status: "wishlist", karaoke_url: res.row.karaoke_url });
+      t.it.family = fam;
+      if (t.v) refresh(t.v, t.it);
+      if (res.job_id) followReanalyse(null, null, res.row.song_id, res.job_id);
+    }
+    openTracks(false, t.version);
+  } catch (e) { fail(e); }
+}
+
+async function rejectTrack(r) {
+  const t = tracksCtx;
+  const body = { key: t.key, url: r.url, title: plainTitle(t.it) };
+  try {
+    const res = await api("/api/tracks/reject", { method: "POST", body });
+    haptic();
+    t.data.results = t.data.results.filter((x) => x.video_id !== r.video_id);
+    t.extra = t.extra.filter((x) => x.video_id !== r.video_id);
+    t.idx = Math.min(t.idx, trackList().length - 1);
+    renderTracks();
+    toast(res.reply, async () => {
+      try { await api("/api/tracks/unreject", { method: "POST", body }); openTracks(false, t.version); } catch (e) { fail(e); }
+    });
+  } catch (e) { fail(e); }
+}
+
+function pasteRow(t) {
+  const input = el("input", { type: "url", placeholder: "Paste a YouTube link", autocomplete: "off", enterkeyhint: "go" });
+  const go = async () => {
+    const url = input.value.trim();
+    if (!url) return;
+    try {
+      const r = await api("/api/tracks/link", { method: "POST", body: { key: t.key, url, title: plainTitle(t.it) } });
+      t.extra = [Object.assign(r.item, { sources: ["link"] }), ...t.extra.filter((x) => x.video_id !== r.item.video_id)];
+      t.filter = "all";
+      if (!r.same_song) toast("Heads up: that video's title doesn't look like this song");
+      auditionTrack(trackList().findIndex((x) => x.video_id === r.item.video_id));
+    } catch (e) { fail(e); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  return el("div", { class: "tracks-paste" }, el("label", { text: "Found one elsewhere?" }),
+    el("div", { class: "inline" }, input, el("button", { type: "button", class: "btn secondary", onclick: go }, "Check")));
+}
+
+// --- version chips on song rows ---------------------------------------------------------------
+// "Unplugged" on a version row; "+1 version" on the base song, or "also:
+// Unplugged" on the one version a suggestion list kept. Tap to list them.
+
+function versionChips(v, it) {
+  const out = [];
+  if (it.version_label) out.push(el("span", { class: "badge ver", text: it.version_label }));
+  const also = (it.also || []).length ? it.also : null;
+  const fam = also || it.family || [];
+  const isBase = !it.version || it.version === "original";
+  if (!fam.length || (!also && !isBase)) return out;
+  out.push(el("button", { type: "button", class: "badge ver-more", onclick: (e) => { e.stopPropagation(); toggleVersions(v, it, e.currentTarget); } },
+    also ? `also: ${also.map((m) => m.label).join(", ")}` : `+${fam.length} version${fam.length === 1 ? "" : "s"}`));
+  return out;
+}
+
+function toggleVersions(v, it, btn) {
+  const row = btn.closest(".item");
+  const open = row.querySelector(".versions");
+  if (open) return open.remove();
+  const fam = (it.also || []).length ? it.also : (it.family || []);
+  row.querySelector(".top").after(el("div", { class: "versions" }, fam.map((m) => el("button", { type: "button", class: "link small",
+    onclick: () => openPlayer({ title: m.title, film: it.film, catalog_id: m.song_id, song_key: m.song_id,
+      karaoke_url: m.karaoke_url, status: m.status, version: m.version,
+      version_label: m.version === "original" ? "" : m.label }, v) },
+    `▶ ${m.title}`, m.status ? el("span", { class: `badge ${m.status}`, text: m.status }) : null))));
+}
 
 // --- Event Planner (spec §5) ---------------------------------------------------------------------
 
@@ -1074,7 +1408,7 @@ function eventRow(v, it, kind) {
     el("div", { class: "top" },
       kind === "playlist" && editableEv ? el("span", { class: "handle", title: "Drag to reorder", "aria-label": "Drag to reorder" }, "≡") : null,
       kind === "playlist" ? el("span", { class: "num", text: `${v.data.playlist.indexOf(it) + 1}.` }) : null,
-      titleLink(v, it), badge),
+      titleLink(v, it), badge, jobBadge(it), versionChips(v, it)),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers), it.duration_sec ? fmtMin(+it.duration_sec).replace(" min", "′") : ""].filter(Boolean).join(" · ") }),
     warn.length ? el("div", { class: "warns" }, warn) : null,
     why,
@@ -1709,7 +2043,7 @@ function collRow(v, it, n) {
     el("div", { class: "top" },
       mine ? el("span", { class: "handle", title: "Drag to reorder", "aria-label": "Drag to reorder" }, "≡") : null,
       el("span", { class: "num", text: playing ? "▶" : `${n}.` }),
-      titleLink(v, it), badge),
+      titleLink(v, it), badge, jobBadge(it), versionChips(v, it)),
     el("div", { class: "sub", text: [it.film, it.year, singers(it.singers), it.duration_sec ? fmtMin(+it.duration_sec).replace(" min", "′") : ""].filter(Boolean).join(" · ") }),
     skipped ? el("button", { type: "button", class: "badge warn skip-yt", onclick: () => openYouTube(primaryUrl(it)) }, "Skipped · ↗ open in YouTube") : null,
     note,
@@ -2011,6 +2345,12 @@ async function boot() {
     else if (s.view === "feedback") { push(eventsView()); push(feedbackView(s.seed)); }
     else if (s.view === "collections") push(collectionsView());
     else if (s.view === "collection") { push(collectionsView()); push(collectionView(s.seed)); }
+    else if (s.view === "tracks") {
+      const [ref, version] = (s.seed || "").split("#");
+      const r = await api(`/api/tracks/resolve?${qs({ ref })}`);
+      openPlayer(r.item, topView());
+      openTracks(false, version || "");
+    }
   } catch (e) { if (e.status !== 401) toast(e.message); }
 }
 

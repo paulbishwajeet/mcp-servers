@@ -278,3 +278,36 @@ body.queue #player.mini .mini-ctl .q-ctl { display: flex; }
 #q-full { justify-content: center; margin-bottom: 6px; }
 body.queue #player.mini .player-frame { width: 84px; }
 body.queue #player.mini .mini-ctl .icon { min-width: 34px; font-size: 17px; }
+
+/* --- 🔄 alternate tracks sheet (under the player) and version chips --- */
+.tabset { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex-shrink: 1; }
+.tabset .tab { white-space: nowrap; padding: 0 8px; font-size: 14px; }
+.foot-buttons { display: flex; gap: 8px; }
+.foot-buttons .btn { flex: 1; width: auto; }
+#player.tracks-open { overflow-y: auto; }
+#player.mini .tracks { display: none; }
+.tracks { border-top: 1px solid var(--bg2); padding: 4px 12px 12px; }
+.tracks-head { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; }
+.tracks-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tracks-filters { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; }
+.tracks-filters .chip { min-height: 32px; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
+.tracks-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; }
+.tracks-nav .q-pos { font-size: 13px; color: var(--hint); }
+.tracks-list { max-height: 42vh; overflow-y: auto; border-radius: 10px; background: var(--bg2); }
+.track { padding: 8px 10px; border-bottom: 1px solid var(--bg); }
+.track.on { background: #2481cc1f; }
+.track .title { font-weight: 600; font-size: 14px; line-height: 1.3; display: block; }
+.track .sub { font-size: 12px; color: var(--hint); margin-top: 2px; }
+.track .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.track-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.track-acts .btn.small { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.track-acts .bad { color: #d14343; }
+.tracks-paste { padding-top: 10px; }
+.tracks-paste label { font-size: 13px; color: var(--hint); }
+.tracks-paste .inline { display: flex; gap: 6px; margin-top: 4px; }
+.tracks-paste input { flex: 1; min-width: 0; }
+.badge.ver { background: #8e44ad1f; color: #8e44ad; }
+.badge.known { background: #2e9d4a1a; color: #2e9d4a; font-weight: 500; }
+.badge.ver-more { background: #8e44ad12; color: #8e44ad; font-weight: 500; cursor: pointer; }
+.versions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 2px 0 4px 4px; }
+.versions .link { display: flex; align-items: center; gap: 6px; min-height: 32px; }

@@ -20,6 +20,8 @@ import events
 import feedback
 import lookup
 import lyrics
+import tracks
+import versions
 import youtube
 from common import is_youtube_url, log
 
@@ -82,6 +84,11 @@ def analyse(job: dict, song_id: str, url: str) -> None:
     if not a["success"]:
         _step(job, "analyse", False, a["error"])
         return
+    now = catalog.catalog_get(song_id)
+    if now.get("found") and youtube.video_id_from_url(now["row"]["karaoke_url"] or "") != youtube.video_id_from_url(url):
+        # The track changed meanwhile (Undo, or another pick): these numbers are stale.
+        _step(job, "analyse", False, "the karaoke track changed meanwhile; not saved")
+        return
     fields = {"song_id": song_id, "bpm": a.get("bpm"), "musical_key": a.get("musical_key"),
               "energy": a.get("energy"), "duration_sec": a.get("duration_sec")}
     r = catalog.catalog_upsert({k: v for k, v in fields.items() if v not in (None, "")})
@@ -109,6 +116,15 @@ def start_reanalyse(song_id: str) -> dict:
 
 def _add(job: dict, fields: dict, rating: int | None) -> None:
     title, film = fields["title"], fields.get("film", "")
+    if fields.get("karaoke_url") and not fields.get("version") \
+            and versions.split_suffix(title)[1] == versions.ORIGINAL:
+        # A chosen karaoke track named "... Unplugged Karaoke": add the Unplugged
+        # version (linked to the original when it's in the catalog), not a duplicate.
+        info = youtube.youtube_info(fields["karaoke_url"])
+        v = versions.detect_version(info.get("title", ""), title) if info.get("success") else versions.ORIGINAL
+        if v != versions.ORIGINAL:
+            fields["version"] = v
+            _step(job, "version", True, versions.label(v))
     if not fields.get("year") or not fields.get("music_director"):
         try:
             lk = lookup.song_lookup(title, film)
@@ -139,6 +155,14 @@ def _add(job: dict, fields: dict, rating: int | None) -> None:
     _step(job, "catalog", True, song_id)
     key = job["song_key"]
     if key.startswith("yt:"):
+        # ✅ Use this track tapped while the add was running: that track wins.
+        chosen = collections_store.pending().get(key, {}).get("chosen_track", "")
+        if chosen and youtube.video_id_from_url(chosen) != youtube.video_id_from_url(row.get("karaoke_url") or ""):
+            t = tracks.set_track(song_id, chosen, "main")
+            if t["success"]:
+                row["karaoke_url"] = t["row"]["karaoke_url"]
+            _step(job, "karaoke", t["success"], t.get("error") or "your chosen track")
+        tracks.rekey_rejected(key, song_id)
         similar.added_keys[key] = song_id
         feedback.relations_rekey(key, song_id)
         moved = events.rekey_all(key, song_id)  # playlists of unfinished events

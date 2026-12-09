@@ -25,6 +25,7 @@ import feedback
 import lookup
 import lyrics
 import suggest as suggest_mod
+import tracks
 import youtube
 from common import media_root, safe_tool
 
@@ -75,8 +76,11 @@ def catalog_search(text: str = "", status: StrList = None, voice_type: StrList =
 
 @tool
 def catalog_get(ref: str) -> dict:
-    """Get one song. ref is a song_id (exact -> {found: true, row}) or a title
-    (-> {found: false, matches: top 5 fuzzy matches with scores})."""
+    """Get one song. ref is a song_id (exact -> {found: true, row,
+    display_title, versions: the song's other versions}) or a title (-> {found:
+    false, matches: top 5 fuzzy matches with scores}). A version id like
+    pal-pal-dil-ke-paas-1973-unplugged also finds an older version row with a
+    different id."""
     return catalog.catalog_get(ref)
 
 
@@ -87,7 +91,15 @@ def catalog_upsert(row: dict) -> dict:
     With an existing song_id: merge, only the given fields change. Without
     song_id: insert, generating the id (title slug + year, -2/-3 on collision).
     Multi-value fields take a list or a ';'-joined string. era is filled from
-    year. New songs default status to practicing (added_from=local-mp3) or
+    year. Versions (Unplugged, Remix, Reprise, Lo-fi, female/male...) are their
+    own rows: pass version (original, unplugged, remix, reprise, lofi, female,
+    male, sad, live, mashup, cover) and version_of (the base song_id), or just a
+    title like "Pal Pal Dil Ke Paas unplugged" / "Tum Se Hi (Unplugged)": the
+    suffix becomes version, the base song is linked and its film, year, singers,
+    music director, lyricist and tags are copied in, and the id is
+    <base id>-<version>. Show display_title ("Pal Pal Dil Ke Paas (Unplugged)")
+    to Neel. karaoke_url of a row with karaoke_locked=true (Neel picked it by
+    hand) is kept unless karaoke_locked is passed too. New songs default status to practicing (added_from=local-mp3) or
     wishlist, and added_on to today. Unknown enum values are rejected with the
     allowed list (error_code validation_failed, errors[]). Returns {action:
     add|update|unchanged, song_id, changed, row, warnings}. Check warnings for
@@ -197,8 +209,59 @@ def karaoke_find(title: str, film: str = "", singers: str = "", max_results: int
     channel first, then title similarity, then 'karaoke' in the title;
     cover/unplugged/female version/remix are penalised unless asked for.
     Returns {candidates: [{url, title, channel, duration_sec, score, source:
-    index|search}], used_search}."""
+    index|search}], used_search, locked}. locked lists catalog rows of this
+    title whose track Neel picked by hand: never replace those automatically."""
     return youtube.karaoke_find(title, film, singers, max_results)
+
+
+@tool
+def karaoke_alternates(song: str, version: str = "", limit: int = 12, refresh: bool = False) -> dict:
+    """Other karaoke tracks for a song, ranked, for "find a better track for X".
+
+    song: song_id, title, or "<title> unplugged" (then that version is wanted).
+    version: original, unplugged, remix, reprise, lofi, female, male, sad, live,
+    mashup or cover (default: the song's own). Searches the Anil Chauhan index,
+    "<title> karaoke", "<title> <film> karaoke" and "<title> <version> karaoke";
+    drops other songs, jukeboxes, > 15 min, shorts and tracks Neel rejected.
+    Ranked: known good channels (Anil Chauhan, channels Neel saved tracks from),
+    then the wanted version, then duration close to the song's, then views.
+    Cached 24 h per song (refresh=true searches again). Returns {song, results:
+    [{n, url, title, channel, duration_sec, views, year, version, version_label,
+    known_channel, current, backup, hints, embeddable}]}. To try them in the app
+    use open_app(view="tracks", seed=song)."""
+    return tracks.alternates(song, version or None, limit, refresh)
+
+
+@tool
+def karaoke_set_track(song: str, url: str, role: str = "main") -> dict:
+    """Save a karaoke track for a catalog song. role main: it becomes
+    karaoke_url, the old one moves to the front of karaoke_alt_urls (max 3),
+    karaoke_channel and duration_sec update, karaoke_locked=true, and bpm/key/
+    energy are re-measured in the background; if my_key_change is set a
+    "check key" review row is logged. role backup: added to karaoke_alt_urls
+    only. Returns {reply, row, undo_token}."""
+    return tracks.set_track(song, url, role, None, reanalyse=_spawn_reanalyse)
+
+
+def _spawn_reanalyse(song_id: str) -> dict:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from common import state_root
+    logf = state_root() / "add_jobs.log"
+    logf.parent.mkdir(parents=True, exist_ok=True)
+    with open(logf, "a", encoding="utf-8") as out:
+        subprocess.Popen([sys.executable, "-m", "app.track_job", song_id], cwd=str(Path(__file__).parent),
+                         stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+    return {"job_id": "", "kind": "reanalyse", "spawned": True}
+
+
+@tool
+def karaoke_reject(song: str, url: str, reason: str = "") -> dict:
+    """👎 Bad track: hide this YouTube video from the song's alternate-track
+    searches for good (catalog/rejected.csv)."""
+    return tracks.reject(song, url, reason)
 
 
 @tool
@@ -270,7 +333,7 @@ def youtube_mix(song: str = "", url: str = "", seed: str = "karaoke", source: st
 @tool
 def check_links(limit: int = 50, offset: int = 0) -> dict:
     """Check catalog karaoke_url links (metadata only, catalog not modified).
-    Returns {dead: [{song_id, title, url, status: private|removed|unavailable|...}],
+    Returns {dead: [{song_id, title, url, locked, status: private|removed|unavailable|...}],
     errors: rows that couldn't be checked (network/rate limit), next_offset}."""
     return youtube.check_links(limit, offset)
 
@@ -366,7 +429,9 @@ def open_app(view: str = "similar", seed: str = "", url: str = "") -> dict:
     event when seed is empty ("feedback of last event"). challenge: the daily
     practice challenge (seed = YYYY-MM-DD, default the latest). collections:
     the Collections tab. collection: one collection, seed = its id or name
-    ("open road trip"). Returns {sent, code}."""
+    ("open road trip"). tracks: the player for a catalog song (seed = song_id or
+    title, "<title> unplugged" for a version) with 🔄 Find other tracks open,
+    to audition and pick a better karaoke track. Returns {sent, code}."""
     return appstart.open_app(view, seed, url)
 
 

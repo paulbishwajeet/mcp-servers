@@ -124,6 +124,11 @@ def is_liked(a: str, b: str, rows: list[dict], both_ways: bool = True) -> bool:
     return bool(latest) and latest["verdict"] in LIKE_VERDICTS
 
 
+def has_relations(key: str, rows: list[dict]) -> bool:
+    """Any 👍/👎/♥ row with this song on either side."""
+    return any(r["reference_key"] == key or r["song_key"] == key for r in rows)
+
+
 def link_score(ref_keys, song_key: str, rows: list[dict], W: dict, both_ways: bool = True,
                today: date | None = None) -> tuple[float, bool, int]:
     """like_link if any reference is liked with the song; plus down_penalty ×

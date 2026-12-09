@@ -5,17 +5,23 @@ tests/test_vocab.py parses SCHEMA.md's tables and fails when the two drift.
 """
 
 SONG_COLUMNS = [
-    "song_id", "title", "film", "year", "singers", "music_director", "lyricist",
+    "song_id", "title", "version", "version_of", "film", "year", "singers", "music_director", "lyricist",
     "language", "voice_type", "era", "bpm", "tempo_class", "musical_key", "energy",
     "duration_sec", "genre", "mood", "emotion", "theme", "situation", "singalong",
-    "karaoke_url", "karaoke_alt_urls", "karaoke_channel", "lyrics_file",
+    "karaoke_url", "karaoke_alt_urls", "karaoke_channel", "karaoke_locked", "lyrics_file",
     "lyrics_source", "lyrics_url", "added_from", "added_on", "status",
     "my_key_change", "notes", "times_performed", "crowd_score", "my_rating", "rated_on",
     "last_performed", "confidence", "needs_review",
 ]
-# songs.csv header before my_rating/rated_on were added (catalog.migrate_songs_csv
-# upgrades it).
-SONG_COLUMNS_V1 = [c for c in SONG_COLUMNS if c not in ("my_rating", "rated_on")]
+# Older songs.csv headers (catalog.migrate_songs_csv upgrades them):
+# V2 = before version, version_of and karaoke_locked; V1 = before my_rating/rated_on too.
+SONG_COLUMNS_V2 = [c for c in SONG_COLUMNS if c not in ("version", "version_of", "karaoke_locked")]
+SONG_COLUMNS_V1 = [c for c in SONG_COLUMNS_V2 if c not in ("my_rating", "rated_on")]
+
+# catalog/rejected.csv: karaoke tracks Neel marked 👎 for a song, hidden from
+# alternate-track searches for that song.
+REJECTED_COLUMNS = ["song_id", "video_id", "reason", "rejected_on"]
+MAX_ALT_URLS = 3
 
 REVIEW_COLUMNS = ["logged_at", "song_id", "source_ref", "problem", "details", "resolved"]
 
@@ -44,6 +50,9 @@ LYRICS_SOURCE = ["genius", "smule", "ultimate-guitar", "musixmatch", "geetmanjus
 ADDED_FROM = ["local-mp3", "youtube-link", "song-name"]
 STATUS = ["ready", "practicing", "wishlist", "retired"]
 CONFIDENCE = ["high", "medium", "low"]
+# A version is its own row, linked to the base song by version_of.
+VERSION = ["original", "unplugged", "remix", "reprise", "lofi", "female", "male", "sad", "live",
+           "mashup", "cover"]
 
 # --- multi-value enums ----------------------------------------------------------
 
@@ -95,6 +104,7 @@ ENUM_FIELDS = {
     "added_from": ADDED_FROM,
     "status": STATUS,
     "confidence": CONFIDENCE,
+    "version": VERSION,
 }
 MULTI_ENUM_FIELDS = {"genre": GENRE, "mood": MOOD, "theme": THEME, "situation": SITUATION}
 MULTI_FREE_FIELDS = ["singers", "music_director", "lyricist", "emotion", "karaoke_alt_urls"]
@@ -114,7 +124,7 @@ INT_FIELDS = {  # column -> (min, max); None = unbounded
 }
 NUMBER_FIELDS = {"bpm": (20.0, 320.0), "crowd_score": (1.0, 3.0)}
 DATE_FIELDS = ["added_on", "last_performed", "rated_on"]
-BOOL_FIELDS = ["needs_review"]
+BOOL_FIELDS = ["needs_review", "karaoke_locked"]
 URL_FIELDS = ["karaoke_url", "lyrics_url"]
 # Written unquoted in the CSV; every other field is double-quoted.
 NUMERIC_COLUMNS = set(INT_FIELDS) | set(NUMBER_FIELDS)

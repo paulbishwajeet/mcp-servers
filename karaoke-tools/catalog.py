@@ -87,9 +87,10 @@ def read_csv(path: Path, columns: list[str]) -> list[dict]:
         raise SchemaError(f"{path.name} not found in the wiki.")
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
-        if columns == vocab.SONG_COLUMNS and reader.fieldnames == vocab.SONG_COLUMNS_V1:
-            raise SchemaError("songs.csv predates the my_rating/rated_on columns: run "
-                              "`venv/bin/python migrate.py` once (gateway stopped).")
+        if columns == vocab.SONG_COLUMNS and reader.fieldnames in (vocab.SONG_COLUMNS_V1,
+                                                                   vocab.SONG_COLUMNS_V2):
+            raise SchemaError("songs.csv predates the version/version_of/karaoke_locked columns: "
+                              "run `venv/bin/python migrate.py` once (gateway stopped).")
         if reader.fieldnames != columns:
             raise SchemaError(f"{path.name} header does not match SCHEMA.md "
                               f"(expected {len(columns)} columns: {','.join(columns)}).")
@@ -108,8 +109,9 @@ def save_songs(rows: list[dict]) -> None:
 
 def migrate_songs_csv() -> dict:
     """One-time, idempotent upgrade of songs.csv to the current header: adds the
-    empty my_rating and rated_on columns after crowd_score. Every other value is
-    kept byte-for-byte (rows are re-rendered with the same quoting rules)."""
+    empty my_rating/rated_on (V1) and version/version_of/karaoke_locked (V2)
+    columns. Every other value is kept byte-for-byte (rows are re-rendered with
+    the same quoting rules)."""
     with _lock:
         path = wiki_path(SONGS_REL)
         if not path.exists():
@@ -120,15 +122,45 @@ def migrate_songs_csv() -> dict:
             rows = list(reader)
         if header == vocab.SONG_COLUMNS:
             return ok(migrated=False, rows=len(rows), note="Already up to date.")
-        if header != vocab.SONG_COLUMNS_V1:
-            raise SchemaError("songs.csv header is neither the old nor the current one; "
+        if header not in (vocab.SONG_COLUMNS_V1, vocab.SONG_COLUMNS_V2):
+            raise SchemaError("songs.csv header is neither an old nor the current one; "
                               "not migrating.")
+        added = [c for c in vocab.SONG_COLUMNS if c not in header]
         for r in rows:
-            r.setdefault("my_rating", "")
-            r.setdefault("rated_on", "")
+            for c in added:
+                r.setdefault(c, "")
         atomic_write(path, render_csv(vocab.SONG_COLUMNS, rows, vocab.NUMERIC_COLUMNS))
-        append_log("migrate", SONGS_REL, "added my_rating, rated_on columns")
-        return ok(migrated=True, rows=len(rows))
+        append_log("migrate", SONGS_REL, f"added {', '.join(added)} columns")
+        return ok(migrated=True, rows=len(rows), added_columns=added)
+
+
+def migrate_versions(apply: bool = False) -> dict:
+    """Rows made before versions existed carry the version in the title
+    ("Tum Se Hi (Unplugged)", "Kaise Hua unplugged"). Move it to `version`,
+    strip the title, and link `version_of` to the base song when exactly one
+    catalog row is that song (same title, and same film when both have one).
+    Ids never change. apply=False only reports what would change."""
+    import versions
+    with _lock:
+        rows = load_songs()
+        changes = []
+        for r in rows:
+            if versions.norm(r["version"]) != versions.ORIGINAL:
+                continue
+            base_title, v = versions.split_suffix(r["title"])
+            if v == versions.ORIGINAL:
+                continue
+            plain = [b for b in rows if versions.split_suffix(b["title"])[1] == versions.ORIGINAL]
+            base = _find_base(base_title, r["film"], plain, r["year"], exclude=r["song_id"])
+            changes.append({"song_id": r["song_id"], "title": r["title"], "new_title": base_title,
+                            "version": v, "version_of": base["song_id"] if base else "",
+                            "note": "" if base else "base song not in the catalog (or a different film)"})
+            if apply:
+                r.update(title=base_title, version=v, version_of=base["song_id"] if base else "")
+        if apply and changes:
+            save_songs(rows)
+            append_log("migrate", SONGS_REL, f"moved {len(changes)} title suffixes to version/version_of")
+        return ok(applied=apply, count=len(changes), changes=changes)
 
 
 def load_review() -> list[dict]:
@@ -208,6 +240,8 @@ def normalize_field(col: str, value, errors: list[str], warnings: list[str]) -> 
         if not text:
             return ""
 
+    if col == "version" and text.lower() == "original":
+        return ""  # empty means original
     if col in vocab.ENUM_FIELDS:
         v = text.lower()
         if v not in vocab.ENUM_FIELDS[col]:
@@ -239,8 +273,8 @@ def normalize_field(col: str, value, errors: list[str], warnings: list[str]) -> 
         if bad:
             errors.append(f"karaoke_alt_urls: not YouTube URLs: {', '.join(bad)}.")
             return ""
-        if len(items) > 2:
-            errors.append("karaoke_alt_urls: at most 2 backup links.")
+        if len(items) > vocab.MAX_ALT_URLS:
+            errors.append(f"karaoke_alt_urls: at most {vocab.MAX_ALT_URLS} backup links.")
             return ""
         return ";".join(items)
     if col in vocab.MULTI_FREE_FIELDS:
@@ -302,6 +336,11 @@ def normalize_field(col: str, value, errors: list[str], warnings: list[str]) -> 
             errors.append(f"lyrics_url: '{text}' is not an http(s) URL.")
             return ""
         return text
+    if col == "version_of":
+        if not SONG_ID_RE.match(text.lower()):
+            errors.append(f"version_of: '{text}' must be the base song's song_id.")
+            return ""
+        return text.lower()
     if col == "song_id":
         if not SONG_ID_RE.match(text):
             errors.append(f"song_id: '{text}' must be a lowercase ascii slug like pal-pal-dil-ke-paas-1973.")
@@ -333,6 +372,10 @@ def validate_row(row: dict) -> tuple[dict, list[str], list[str]]:
         out["era"] = era if era in vocab.ERA else out["era"]
     if out["lyrics_file"] and out["lyrics_file"] != f"lyrics/{out['song_id']}.txt":
         errors.append(f"lyrics_file: must be lyrics/{out['song_id']}.txt or empty.")
+    if out["version_of"] and not out["version"]:
+        errors.append("version_of: only a version row (version other than original) links to a base song.")
+    if out["version_of"] and out["version_of"] == out["song_id"]:
+        errors.append("version_of: a song can't be a version of itself.")
     return out, errors, warnings
 
 
@@ -349,7 +392,75 @@ def _to_list(value) -> list[str]:
 def _possible_duplicates(row: dict, rows: list[dict]) -> list[str]:
     t, f = slugify(row["title"]), slugify(row["film"])
     return [r["song_id"] for r in rows
-            if slugify(r["title"]) == t and (not f or not r["film"] or slugify(r["film"]) == f)]
+            if slugify(r["title"]) == t and r["version"] == row["version"]
+            and (not f or not r["film"] or slugify(r["film"]) == f)]
+
+
+# Copied from the base song into a new version row when the row doesn't say.
+VERSION_COPY = ["film", "year", "singers", "music_director", "lyricist", "language", "voice_type",
+                "genre", "mood", "emotion", "theme", "situation"]
+
+
+def _find_base(title: str, film: str, rows: list[dict], year: str = "",
+               exclude: str = "") -> dict | None:
+    """The original row of this title: films must match loosely when both rows
+    have one (Sajan / Saajan), else the years must. Among duplicates the best
+    status wins (ready, practicing, wishlist, retired), then the shortest id."""
+    t, f = slugify(title), slugify(film)
+    rank = {"ready": 0, "practicing": 1, "wishlist": 2}
+    hits = []
+    for r in rows:
+        if r["version"] or r["song_id"] == exclude or slugify(r["title"]) != t:
+            continue
+        same_film = bool(f and r["film"] and fuzz.ratio(f, slugify(r["film"])) >= 80)
+        same_year = bool(year and r["year"] == year)
+        if f and r["film"] and not same_film and not same_year:
+            continue
+        hits.append(((not same_film, not same_year, rank.get(r["status"], 3), len(r["song_id"]),
+                      r["song_id"]), r))
+    return min(hits, key=lambda h: h[0])[1] if hits else None
+
+
+def _prepare_version(merged: dict, row: dict, rows: list[dict], by_id: dict,
+                     warnings: list[str]) -> str | None:
+    """For a new row: a version suffix in the title ("Pal Pal Dil Ke Paas
+    unplugged", "Tum Se Hi (Unplugged)") becomes `version`, and the base song,
+    when it is in the catalog, becomes `version_of` with its metadata copied in.
+    Returns an error message, or None."""
+    import versions
+    given_v = versions.norm(_as_text(row.get("version")))
+    title = _as_text(merged.get("title"))
+    if given_v == versions.ORIGINAL and not _as_text(row.get("version")):
+        base_title, v = versions.split_suffix(title)
+        if v != versions.ORIGINAL:
+            merged["title"], merged["version"] = base_title, v
+            warnings.append(f"Read '{title}' as the {versions.label(v)} version of '{base_title}'.")
+    elif _as_text(row.get("version")):
+        base_title, v = versions.split_suffix(title)
+        if v == given_v:  # "Tum Se Hi (Unplugged)" with version=unplugged: store the plain title
+            merged["title"] = base_title
+    v = versions.norm(_as_text(merged.get("version")))
+    if v == versions.ORIGINAL:
+        return None
+    base_id = _as_text(merged.get("version_of")).lower()
+    if base_id:
+        base = by_id.get(base_id)
+        if base is None:
+            return f"version_of: '{base_id}' is not in the catalog."
+    else:
+        base = _find_base(merged["title"], _as_text(merged.get("film")), rows,
+                          _as_text(merged.get("year")))
+        if base is None:
+            warnings.append(f"No original '{merged['title']}' in the catalog to link this "
+                            f"{versions.label(v)} version to; add it, then set version_of.")
+            return None
+        merged["version_of"] = base["song_id"]
+    if base.get("version"):
+        return f"version_of: '{base['song_id']}' is itself a version; link to its base song."
+    for col in VERSION_COPY:
+        if not _as_text(merged.get(col)) and base[col]:
+            merged[col] = base[col]
+    return None
 
 
 def catalog_upsert(row: dict) -> dict:
@@ -376,14 +487,22 @@ def catalog_upsert(row: dict) -> dict:
             if not title:
                 return fail("validation_failed", "title: required for a new song.",
                             errors=["title: required for a new song."])
+            err = _prepare_version(merged, row, rows, by_id, warnings)
+            if err:
+                return fail("validation_failed", err, errors=[err])
+            title = _as_text(merged.get("title"))
             if given_id:
                 if not SONG_ID_RE.match(given_id):
                     return fail("validation_failed", f"song_id '{given_id}' is not a valid slug.")
                 merged["song_id"] = given_id
                 warnings.append(f"song_id '{given_id}' did not exist; created a new song with it.")
+            elif _as_text(merged.get("version_of")):
+                import versions
+                vid = versions.version_id(merged["version_of"], merged["version"])
+                merged["song_id"] = vid if vid not in by_id else make_song_id(vid, "", set(by_id))
             else:
                 year_errs: list[str] = []
-                year = normalize_field("year", row.get("year"), year_errs, [])
+                year = normalize_field("year", merged.get("year"), year_errs, [])
                 merged["song_id"] = make_song_id(title, year, set(by_id))
             if not _as_text(merged.get("added_on")):
                 merged["added_on"] = date.today().isoformat()
@@ -405,6 +524,16 @@ def catalog_upsert(row: dict) -> dict:
             return fail("validation_failed", "; ".join(errors)[:500], errors=errors,
                         warnings=warnings)
 
+        if action == "update" and old["karaoke_locked"] == "true" and "karaoke_locked" not in row \
+                and new_row["karaoke_url"] != old["karaoke_url"]:
+            # Neel picked this track by hand: only he (or a call that says so) replaces it.
+            new_row["karaoke_url"] = old["karaoke_url"]
+            new_row["karaoke_channel"] = old["karaoke_channel"]
+            warnings.append("karaoke_url is locked (Neel picked this track by hand) and was kept. "
+                            "Pass karaoke_locked too to replace it on purpose.")
+        if new_row["version_of"] and new_row["version_of"] not in by_id:
+            return fail("validation_failed", f"version_of: '{new_row['version_of']}' is not in the catalog.",
+                        errors=[f"version_of: '{new_row['version_of']}' is not in the catalog."])
         if action == "update":
             changed = [c for c in vocab.SONG_COLUMNS if new_row[c] != old[c]]
             if not changed:
@@ -443,26 +572,39 @@ def catalog_upsert(row: dict) -> dict:
             except Exception as e:
                 log(f"[catalog_upsert] collections hook failed: {e!r}")
         return ok(action=action, song_id=new_row["song_id"], changed=changed, row=new_row,
-                  warnings=warnings)
+                  display_title=_display(new_row), warnings=warnings)
+
+
+def _display(row: dict) -> str:
+    import versions
+    return versions.display_title(row)
 
 
 def compact(row: dict) -> dict:
-    return {k: row[k] for k in COMPACT_FIELDS}
+    """Compact row for lists: title is the display title ("... (Unplugged)")."""
+    out = {k: row[k] for k in COMPACT_FIELDS}
+    out["title"] = _display(row)
+    if row.get("version"):
+        out |= {"version": row["version"], "version_of": row["version_of"]}
+    return out
 
 
 def catalog_get(ref: str) -> dict:
     ref = _as_text(ref)
     if not ref:
         return fail("invalid_input", "ref must be a song_id or a title.")
+    import versions
     rows = load_songs()
-    for r in rows:
-        if r["song_id"] == ref.lower():
-            return ok(found=True, row=r, matches=[])
-    choices = {r["song_id"]: f"{r['title']} {r['film']}" for r in rows}
+    hit = next((r for r in rows if r["song_id"] == ref.lower()), None) or versions.resolve_alias(rows, ref)
+    if hit:
+        fam = versions.family_out(hit, versions.families(rows))
+        return ok(found=True, row=hit, matches=[], display_title=versions.display_title(hit),
+                  versions=fam["family"])
+    choices = {r["song_id"]: f"{versions.display_title(r)} {r['film']}" for r in rows}
     hits = process.extract(ref, choices, scorer=fuzz.WRatio, limit=5,
                            processor=lambda s: s.lower())
     by_id = {r["song_id"]: r for r in rows}
-    matches = [{"song_id": key, "title": by_id[key]["title"], "film": by_id[key]["film"],
+    matches = [{"song_id": key, "title": versions.display_title(by_id[key]), "film": by_id[key]["film"],
                 "year": by_id[key]["year"], "score": round(score, 1)}
                for _, score, key in hits]
     return ok(found=False, row=None, matches=matches)
@@ -509,7 +651,7 @@ def catalog_search(text="", status=None, voice_type=None, tempo_class=None, era=
             continue
         score = None
         if text:
-            fields = [r["title"], r["film"], r["singers"].replace(";", " ")]
+            fields = [_display(r), r["film"], r["singers"].replace(";", " ")]
             score = max(fuzz.WRatio(text, f.lower()) for f in fields if f) if any(fields) else 0
             if score < 70:
                 continue
@@ -574,7 +716,9 @@ def catalog_stats() -> dict:
             return dict(sorted(c.items()))
 
         active = [r for r in rows if r["status"] != "retired"]
-        missing_lyrics = [r["song_id"] for r in active if not r["lyrics_file"]]
+        with_lyrics = {r["song_id"] for r in rows if r["lyrics_file"]}
+        missing_lyrics = [r["song_id"] for r in active if not r["lyrics_file"]
+                          and r["version_of"] not in with_lyrics]  # versions reuse the base's
         missing_links = [r["song_id"] for r in active if not r["karaoke_url"]]
         n_events = len(_event_files())
         by_status = counts("status")
@@ -768,8 +912,15 @@ def lyrics_get(song_id: str) -> dict:
     if not SONG_ID_RE.match(song_id):
         return fail("invalid_input", f"song_id '{song_id}' is not a valid slug.")
     path = wiki_path(f"lyrics/{song_id}.txt")
+    reused_from = ""
     if not path.exists():
-        return fail("not_found", f"No lyrics file for {song_id}.")
+        # A version without its own lyrics sings the base song's.
+        row = next((r for r in load_songs() if r["song_id"] == song_id), None)
+        base = row["version_of"] if row else ""
+        if base and wiki_path(f"lyrics/{base}.txt").exists():
+            path, reused_from = wiki_path(f"lyrics/{base}.txt"), base
+        else:
+            return fail("not_found", f"No lyrics file for {song_id}.")
     content = path.read_text(encoding="utf-8")
     lines = content.split("\n")
     header = [ln[2:] for ln in lines[:2] if ln.startswith("# ")]
@@ -781,7 +932,7 @@ def lyrics_get(song_id: str) -> dict:
     title = header[0] if header else ""
     shown = f"{title}\n\n{body}" if title else body
     return ok(song_id=song_id, title=title, meta=header[1] if len(header) > 1 else "",
-              text=body, chords=chords, chunks=chunk_text(shown))
+              text=body, chords=chords, chunks=chunk_text(shown), reused_from=reused_from)
 
 
 # --- events ------------------------------------------------------------------------------

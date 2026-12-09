@@ -24,6 +24,7 @@ import cache
 import catalog
 import feedback
 import suggest
+import versions
 import youtube
 from common import log
 
@@ -142,7 +143,7 @@ def _search_url(title: str) -> str:
 
 def _pin_catalog(s: Session) -> dict:
     row = s.ref["row"]
-    return {"group": "catalog", "song_key": row["song_id"], "title": row["title"], "film": row["film"],
+    return {"group": "catalog", "song_key": row["song_id"], "title": versions.display_title(row), "film": row["film"],
             "karaoke_url": row["karaoke_url"] or s.pin_karaoke,
             "video_url": s.url if s.url and youtube.video_id_from_url(s.url) else "",
             "karaoke": "found" if row["karaoke_url"] or s.pin_karaoke else "none",
@@ -174,8 +175,9 @@ def pinned_out(s: Session) -> dict | None:
     """The 🎯 row with live rating/status (it may have been rated or added)."""
     if not s.pinned:
         return None
-    by_id = {r["song_id"]: r for r in catalog.load_songs()}
-    out = _live(s.pinned, by_id, [], "")
+    rows = catalog.load_songs()
+    by_id = {r["song_id"]: r for r in rows}
+    out = _live(s.pinned, by_id, [], "", versions.families(rows))
     out.pop("liked", None)
     out.update({"pinned": True, "search_url": s.pinned["search_url"], "alternatives": s.alternatives})
     return out
@@ -238,7 +240,7 @@ FIELDS = ("group", "song_key", "title", "film", "year", "singers", "status", "en
           "tempo_class", "my_rating", "my_key_change", "karaoke_url", "video_url", "reasons")
 
 
-def _live(it: dict, by_id: dict, rel_rows: list[dict], seed_key: str) -> dict:
+def _live(it: dict, by_id: dict, rel_rows: list[dict], seed_key: str, fam: dict | None = None) -> dict:
     out = {k: it.get(k, "") for k in FIELDS}
     out["karaoke"] = it.get("karaoke", "found" if it.get("karaoke_url") else "")
     out["karaoke_title"] = it.get("karaoke_title", "")
@@ -246,10 +248,13 @@ def _live(it: dict, by_id: dict, rel_rows: list[dict], seed_key: str) -> dict:
     song_id = key if key in by_id else added_keys.get(key, "")
     row = by_id.get(song_id)
     if row:  # current values, also for an outside song added in this session
-        out.update({k: row[k] for k in ("title", "film", "year", "singers", "status", "energy",
+        out.update({k: row[k] for k in ("film", "year", "singers", "status", "energy",
                                         "tempo_class", "my_rating", "my_key_change")})
+        out["title"] = versions.display_title(row)
         out["karaoke_url"] = row["karaoke_url"] or out["karaoke_url"]
         out["catalog_id"] = song_id
+        out |= versions.family_out(row, fam if fam is not None else {})
+        out["also"] = it.get("also") or []
     else:
         out["catalog_id"] = ""
     out["liked"] = bool(seed_key) and (feedback.is_liked(seed_key, key, rel_rows) or
@@ -264,11 +269,12 @@ def seed_info(s: Session) -> dict:
 
 
 def catalog_page(s: Session, page: int) -> dict:
-    by_id = {r["song_id"]: r for r in catalog.load_songs()}
+    rows = catalog.load_songs()
+    by_id, fam = {r["song_id"]: r for r in rows}, versions.families(rows)
     rel = feedback.load_relations()
     source = s.catalog if s.catalog is not None else s.prelim
     chunk = source[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
-    return {"items": [_live(it, by_id, rel, s.seed_key) for it in chunk],
+    return {"items": [_live(it, by_id, rel, s.seed_key, fam) for it in chunk],
             "end": (page + 1) * PAGE_SIZE >= len(source),
             "final": s.catalog is not None}
 

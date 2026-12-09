@@ -23,15 +23,17 @@ from fastapi.staticfiles import StaticFiles
 
 from . import ROOT  # noqa: F401  (puts karaoke-tools on sys.path)
 import appstart  # noqa: E402
+import cache  # noqa: E402
 import catalog  # noqa: E402
 import feedback  # noqa: E402
 import locks  # noqa: E402
 import tg  # noqa: E402
+import versions  # noqa: E402
 import vocab  # noqa: E402
 import youtube  # noqa: E402
 from common import is_youtube_url, state_root, telegram_chat_id, telegram_token  # noqa: E402
 
-from . import auth, challenge_api, collections_api, events_api, jobs, similar  # noqa: E402
+from . import auth, challenge_api, collections_api, events_api, jobs, similar, tracks_api  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 YT_KEY_RE = re.compile(r"^yt:[A-Za-z0-9_-]{11}$")
@@ -297,7 +299,9 @@ def get_song(key: str, title: str = Query("", max_length=200), film: str = Query
         return _fail(400, "Bad song key.")
     row = _song(key)
     if row:
-        return {"success": True, "in_catalog": True, "row": row, "job": jobs.running_for(key)}
+        fam = versions.family_out(row, versions.families(catalog.load_songs()))
+        return {"success": True, "in_catalog": True, "row": row, "job": jobs.running_for(row["song_id"]),
+                "display_title": versions.display_title(row)} | fam
     if not YT_KEY_RE.match(key):
         return _fail(404, "No such song in the catalog.")
     draft = {c: "" for c in vocab.SONG_COLUMNS} | {"title": title.strip(), "film": film.strip(),
@@ -315,6 +319,8 @@ def put_song(key: str, body: dict = Body(...), x_app_session: str = Header(defau
         return _fail(422, "Some fields need fixing.", field_errors=errors)
     if "my_rating" in fields and str(fields["my_rating"] or "") != row["my_rating"]:
         fields["rated_on"] = date.today().isoformat() if fields["my_rating"] not in ("", None) else ""
+    if str(fields.get("karaoke_url") or "").strip() and fields["karaoke_url"] != row["karaoke_url"]:
+        fields["karaoke_locked"] = "true"  # typed into Edit by hand: a hand-picked track
     r = catalog.catalog_upsert({"song_id": row["song_id"]} | fields)
     if not r["success"]:
         return _fail(422, r["error"], field_errors=_field_errors(r.get("errors")))
@@ -322,7 +328,7 @@ def put_song(key: str, body: dict = Body(...), x_app_session: str = Header(defau
     if a is not None and r["action"] == "update":
         a["edited"].add(row["song_id"])
     return {"success": True, "action": r["action"], "changed": r["changed"], "row": r["row"],
-            "warnings": r["warnings"],
+            "display_title": r.get("display_title") or r["row"]["title"], "warnings": r["warnings"],
             "karaoke_changed": "karaoke_url" in r["changed"]}
 
 
@@ -395,6 +401,7 @@ def embeddable(url: str = Query(..., max_length=300)):
         try:
             r = requests.get(OEMBED, params={"url": youtube.watch_url(vid), "format": "json"}, timeout=8)
             _embed_cache[vid] = True if r.status_code == 200 else (False if r.status_code in (401, 403) else None)
+            cache.set_embed_status(vid, _embed_cache[vid])  # shared with alternate-track searches
         except requests.RequestException:
             return {"success": True, "video_id": vid, "embeddable": None}
     return {"success": True, "video_id": vid, "embeddable": _embed_cache[vid]}
@@ -440,6 +447,7 @@ app = FastAPI(title="KaraokeGayak", docs_url=None, redoc_url=None, openapi_url=N
 api.include_router(events_api.router)
 api.include_router(challenge_api.router)
 api.include_router(collections_api.router)
+api.include_router(tracks_api.router)
 app.include_router(api)
 
 

@@ -447,9 +447,11 @@ def find(ev: dict, key: str) -> int:
 
 def new_entry(key: str, row: dict | None, title: str = "", film: str = "", link: str = "") -> dict:
     if row:
+        import versions
+        title = versions.display_title(row)
         bits = ", ".join(x for x in (row["film"], row["year"], row["singers"].replace(";", " & ")) if x)
-        return {"key": row["song_id"], "title": row["title"],
-                "title_cell": f"{row['title']} ({bits})" if bits else row["title"],
+        return {"key": row["song_id"], "title": title,
+                "title_cell": f"{title} ({bits})" if bits else title,
                 "key_change": row["my_key_change"], "link": row["karaoke_url"], "outcome": "",
                 "skipped": False, "comment": "", "notes": ""}
     title = _clean(title, 150)

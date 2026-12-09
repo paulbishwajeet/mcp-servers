@@ -186,8 +186,10 @@ def set_pending(key: str, info: dict) -> None:
                      "film": _clean(info.get("film") or old.get("film"), 200),
                      "karaoke_url": info.get("karaoke_url") or old.get("karaoke_url", ""),
                      "video_url": info.get("video_url") or old.get("video_url", ""),
-                     "job_at": info.get("job_at", old.get("job_at", 0)), "at": time.time()}
-        for u in ("karaoke_url", "video_url"):
+                     "job_at": info.get("job_at", old.get("job_at", 0)),
+                     "chosen_track": info.get("chosen_track") or old.get("chosen_track", ""),
+                     "at": time.time()}
+        for u in ("karaoke_url", "video_url", "chosen_track"):
             if data[key][u] and not is_youtube_url(data[key][u]):
                 data[key][u] = ""
         _pending_path().parent.mkdir(parents=True, exist_ok=True)
@@ -422,16 +424,19 @@ ROW_FIELDS = ("film", "year", "singers", "status", "energy", "tempo_class", "my_
               "duration_sec", "my_key_change")
 
 
-def item_view(it: dict, row: dict | None, info: dict | None) -> dict:
+def item_view(it: dict, row: dict | None, info: dict | None, fam: dict | None = None) -> dict:
+    import versions
     info = info or {}
     out = {"key": it["song_key"], "song_key": it["song_key"], "catalog_id": row["song_id"] if row else "",
-           "title": row["title"] if row else (info.get("title") or it["song_key"]),
+           "title": versions.display_title(row) if row else (info.get("title") or it["song_key"]),
            "karaoke_url": (row["karaoke_url"] if row else "") or info.get("karaoke_url", ""),
            "video_url": info.get("video_url", ""), "group": "catalog" if row else "outside",
            "position": _int(it["position"]), "note": it["note"], "added_on": it["added_on"],
            "added_from": it["added_from"]}
     for k in ROW_FIELDS:
         out[k] = row[k] if row else (info.get(k, "") if k == "film" else "")
+    if row:
+        out |= versions.family_out(row, fam or {})
     return out
 
 
@@ -446,8 +451,10 @@ def _sort(items: list[dict], how: str) -> list[dict]:
 
 
 def items_for(cid: str, sort: str = "my", added_keys: dict | None = None) -> list[dict]:
+    import versions
     _, items = load()
-    by_id = {r["song_id"]: r for r in catalog.load_songs()}
+    songs = catalog.load_songs()
+    by_id, fam = {r["song_id"]: r for r in songs}, versions.families(songs)
     info = pending()
     added_keys = added_keys or {}
     out = []
@@ -456,7 +463,7 @@ def items_for(cid: str, sort: str = "my", added_keys: dict | None = None) -> lis
             continue
         k = it["song_key"]
         row = by_id.get(k) or by_id.get(added_keys.get(k, ""))
-        out.append(item_view(it, row, info.get(k)))
+        out.append(item_view(it, row, info.get(k), fam))
     return _sort(out, sort if sort in SORTS else "my")
 
 
@@ -633,7 +640,9 @@ def start_outside_add(key: str, start):
     if time.time() - info.get("job_at", 0) < JOB_GRACE_SEC or not info.get("title"):
         return None
     fields = {"title": info["title"], "film": info.get("film", ""), "status": "wishlist"}
-    if info.get("karaoke_url"):
+    if info.get("chosen_track"):  # picked by hand in the player: it's the karaoke track, locked
+        fields |= {"karaoke_url": info["chosen_track"], "karaoke_locked": "true"}
+    elif info.get("karaoke_url"):
         fields["karaoke_url"] = info["karaoke_url"]
     set_pending(key, {"job_at": time.time()})
     return start(fields)

@@ -20,7 +20,7 @@ EXPECTED_TOOLS = sorted([
     "relations_rekey",
     "relations_for", "open_app", "challenge_send", "challenge_settings", "challenge_status",
     "collection_list", "collection_show", "collection_add", "collection_remove", "collection_create",
-    "collection_rename",
+    "collection_rename", "karaoke_alternates", "karaoke_set_track", "karaoke_reject",
     "lyrics_search", "lyrics_from_url", "song_lookup",
 ])
 

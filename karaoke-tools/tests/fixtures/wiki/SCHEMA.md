@@ -8,6 +8,7 @@ This file defines the data format. Any agent or tool that reads or writes this r
 |---|---|
 | `catalog/songs.csv` | One row per song. The source of truth. |
 | `catalog/review.csv` | Problems waiting for Neel: unsure matches, missing lyrics, failed steps. |
+| `catalog/rejected.csv` | Karaoke tracks Neel marked 👎 for a song: `song_id,video_id,reason,rejected_on`. Hidden from that song's alternate-track searches. |
 | `lyrics/<song_id>.txt` | Hinglish lyrics for one song (plus chords if found). |
 | `events/<YYYY-MM-DD>-<slug>.md` | One file per show, from `events/_TEMPLATE.md`. |
 | `index/anilchauhan.csv` | Cached video list of the Anil Chauhan Karaoke channel: `video_id,title,url,duration_sec,indexed_on`. |
@@ -25,13 +26,16 @@ This file defines the data format. Any agent or tool that reads or writes this r
 - Empty means unknown. Never write `N/A`, `none`, or `?`.
 - Rows are sorted by `song_id`. Writes replace the whole file atomically (write temp file, then rename).
 - `song_id` is permanent: lowercase ASCII slug of the title, plus `-<year>` when the year is known, plus `-2`, `-3` on collision. Example: `pal-pal-dil-ke-paas-1973`. Never change an existing id; it links lyrics and events.
+- A version of a song (unplugged, remix, ...) gets its own id: the base song's id plus the version, e.g. `pal-pal-dil-ke-paas-1973-unplugged`. Rows created before versions existed keep their older ids (`pal-pal-dil-ke-paas-unplugged-1973`).
 
 ## `songs.csv` columns
 
 | Column | Type | Meaning / allowed values |
 |---|---|---|
 | song_id | slug | see above |
-| title | text | Song title in Hinglish, common spelling ("Pal Pal Dil Ke Paas") |
+| title | text | Song title in Hinglish, common spelling ("Pal Pal Dil Ke Paas"), without a version suffix |
+| version | enum | `original`, `unplugged`, `remix`, `reprise`, `lofi`, `female`, `male`, `sad`, `live`, `mashup`, `cover`. Empty means `original`. |
+| version_of | slug | song_id of the base song for a version row; empty for `original` |
 | film | text | Film or album name; `non-film` for private albums/singles |
 | year | int | Film release year |
 | singers | multi | Original singers, full names ("Kishore Kumar;Lata Mangeshkar") |
@@ -52,8 +56,9 @@ This file defines the data format. Any agent or tool that reads or writes this r
 | situation | multi | `wedding`, `sangeet`, `anniversary`, `birthday`, `farewell`, `reunion`, `holi`, `diwali`, `navratri`, `independence-day`, `valentines`, `new-year`, `house-party`, `opener`, `closer`, `late-evening`, `rainy-day`, `road-trip`, `antakshari` |
 | singalong | int 1-5 | How readily a mixed Indian crowd sings along |
 | karaoke_url | url | Best YouTube karaoke link (Anil Chauhan preferred) |
-| karaoke_alt_urls | multi | Up to 2 backup links |
+| karaoke_alt_urls | multi | Up to 3 backup links, newest first |
 | karaoke_channel | text | Channel of `karaoke_url` |
+| karaoke_locked | bool | `true` when Neel picked `karaoke_url` by hand: tools never replace it automatically (dead-link checks still report it) |
 | lyrics_file | path | `lyrics/<song_id>.txt`, empty if missing |
 | lyrics_source | enum | `genius`, `smule`, `ultimate-guitar`, `musixmatch`, `geetmanjusha`, `hindigeetmala`, `lyricsindia`, `other-web`, `neel`, `transliterated` |
 | lyrics_url | url | Page the lyrics came from |
@@ -76,6 +81,21 @@ This file defines the data format. Any agent or tool that reads or writes this r
 - `problem` is one of `unsure-match`, `no-lyrics`, `lyrics-mismatch`, `no-karaoke-link`, `dead-link`, `analysis-failed`, `metadata-conflict`.
 - `source_ref` is the mp3 path, YouTube URL or song name that started it.
 - `resolved` is `false` until fixed, then `true` (rows are not deleted).
+
+## Versions
+
+A version (Unplugged, Remix, Reprise, Lo-fi, female/male, ...) is a different song to sing: its own karaoke track, tempo, key, rating, status and event history. So it is its **own row**, never a tab of the original:
+
+- `version` says which version; `version_of` points at the base song's `song_id`.
+- `title` is stored without a suffix; every display adds it: `Pal Pal Dil Ke Paas (Unplugged)`.
+- A version without its own lyrics file uses the base song's (`lyrics/<base song_id>.txt`); reprises often have their own.
+- Suggestion lists show one version of a song at a time; an event or collection can hold any version on purpose.
+
+## `rejected.csv` columns
+
+`song_id, video_id, reason, rejected_on`
+- One row per 👎 Bad track: that video is never offered again as a karaoke track for that song. `song_id` may be `yt:<video_id>` for a song still being added (rewritten to its `song_id` when the add finishes).
+- `rejected_on` is `YYYY-MM-DD`; `reason` is optional free text. Rows are deleted only by Undo.
 
 ## `feedback/relations.csv` columns
 

@@ -15,6 +15,7 @@ from datetime import date, datetime
 import cache
 import catalog
 import feedback
+import versions
 import vocab
 import youtube
 from common import fail, ok
@@ -138,7 +139,7 @@ def _resolve(ref: str) -> dict:
         rows = [catalog.catalog_get(m["song_id"])["row"]
                 for m in (same or [m for m in matches if m["score"] == top])]
         status_rank = {"ready": 0, "practicing": 1, "wishlist": 2}
-        row = min(rows, key=lambda r: (bool(youtube._row_version(r["title"])),
+        row = min(rows, key=lambda r: (bool(youtube._row_version(r)),
                                        status_rank.get(r["status"], 3), not r["film"],
                                        not r["karaoke_url"], r["song_id"]))
         return {"key": row["song_id"], "title": row["title"], "row": row}
@@ -226,9 +227,26 @@ RELATION_WORD = {"like": "with this", "after": "after this", "next": "for this a
                  "plan": "in your plans"}
 
 
+def relation_score(ref_keys: list[str], key: str, rel_rows: list[dict], W: dict, both_ways: bool,
+                   today: date | None = None, base_of: dict | None = None) -> tuple[float, bool, int, bool]:
+    """feedback.link_score, plus the versions fallback: a version row with no
+    relations of its own (as reference or as candidate) borrows its base
+    song's, at half weight. Returns (points, liked, downs, borrowed)."""
+    pts, liked, downs = feedback.link_score(ref_keys, key, rel_rows, W, both_ways=both_ways, today=today)
+    if not base_of or pts or liked or downs:
+        return pts, liked, downs, False
+    swap = lambda k: base_of[k] if base_of.get(k) and not feedback.has_relations(k, rel_rows) else k  # noqa: E731
+    refs2, key2 = [swap(k) for k in ref_keys], swap(key)
+    if refs2 == list(ref_keys) and key2 == key or key2 in refs2:
+        return pts, liked, downs, False
+    pts2, liked2, downs2 = feedback.link_score(refs2, key2, rel_rows, W, both_ways=both_ways, today=today)
+    return round(pts2 * 0.5, 2), liked2, downs2, bool(pts2 or liked2 or downs2)
+
+
 def score_candidate(c: dict, row: dict | None, W: dict, ref_keys: list[str], ref_rows: list[dict],
                     qf: dict | None, rel_rows: list[dict], request_type: str,
-                    today: date | None = None, saved: set | None = None) -> tuple[float, list[str]]:
+                    today: date | None = None, saved: set | None = None,
+                    base_of: dict | None = None) -> tuple[float, list[str]]:
     pts, why = 0.0, []
     if saved and W.get("in_collection") and (c["key"] in saved or (row and row["song_id"] in saved)):
         pts += W["in_collection"]
@@ -274,11 +292,12 @@ def score_candidate(c: dict, row: dict | None, W: dict, ref_keys: list[str], ref
         pts += W["status"].get("outside", 0)
         why.append("outside")
     # Likes are similarity links, used both ways; "after" stays directed.
-    rel, liked, downs = feedback.link_score(ref_keys, c["key"], rel_rows, W,
-                                            both_ways=request_type != "after", today=today)
+    rel, liked, downs, borrowed = relation_score(ref_keys, c["key"], rel_rows, W,
+                                                 request_type != "after", today, base_of)
     pts += rel
     if liked:
-        why.append("♥ liked" + (" after this" if request_type == "after" else ""))
+        why.append("♥ liked" + (" after this" if request_type == "after" else "")
+                   + (" (other version)" if borrowed else ""))
     if downs:
         why.append(f"👎×{downs}")
     return round(pts, 2), why
@@ -286,9 +305,14 @@ def score_candidate(c: dict, row: dict | None, W: dict, ref_keys: list[str], ref
 
 # --- suggest ----------------------------------------------------------------------------------
 
-def _item(c: dict, row: dict | None, score: float, why: list[str]) -> dict:
+def _item(c: dict, row: dict | None, score: float, why: list[str], fam: dict | None = None) -> dict:
     if row:
-        return {"group": "catalog", "song_key": row["song_id"], "title": row["title"],
+        vf = versions.family_out(row, fam or {})
+        also = [m for m in vf["family"] if m["status"] != "retired"]
+        if also:
+            why = why + ["also: " + ", ".join(m["label"] for m in also)]
+        return {"group": "catalog", "song_key": row["song_id"], "title": versions.display_title(row),
+                "version": vf["version"], "version_label": vf["version_label"], "also": also,
                 "film": row["film"], "year": row["year"], "singers": row["singers"],
                 "tempo_class": row["tempo_class"], "energy": row["energy"], "status": row["status"],
                 "my_rating": row["my_rating"], "my_key_change": row["my_key_change"],
@@ -345,7 +369,13 @@ def rank(mode: str, refs: list[dict], urls: list[str], query: str, exclude: list
             cands[row["song_id"]] = {"key": row["song_id"], "group": "catalog",
                                      "title": row["title"], "sources": set(), "mixes": set()}
 
+    # Singing any version of a song tonight excludes all its versions.
+    fam = versions.families(songs)
+    base_of = {r["song_id"]: r["version_of"] for r in songs if r["version_of"]}
     excl_keys = {e.strip() for e in exclude if e and e.strip()}
+    for k in list(excl_keys):
+        if k in by_id:
+            excl_keys |= {m["song_id"] for m in fam.get(versions.family_key(by_id[k]), [])}
     import collections_store
     saved = collections_store.saved_keys()
     excl_titles = {_norm(e) for e in exclude if e} | {_norm(r["title"]) for r in refs}
@@ -361,10 +391,18 @@ def rank(mode: str, refs: list[dict], urls: list[str], query: str, exclude: list
                 int(row["my_rating"]) <= W["exclude_rating_at_or_below_in_plans"]:
             continue
         score, why = score_candidate(c, row, W, ref_keys, ref_rows, qf, rel_rows,
-                                     "next" if mode == "next" else mode, saved=saved)
+                                     "next" if mode == "next" else mode, saved=saved, base_of=base_of)
         out[c["group"]].append((score, c.get("mix_rank") or 999, title.lower(), c, row, why))
     for g in out:
         out[g].sort(key=lambda x: (-x[0], x[1], x[2]))
+    # One version of a song per list: the best-ranked one (its item says "also: ...").
+    seen_fam, kept_fam = set(), []
+    for t in out["catalog"]:
+        fk = versions.family_key(t[4])
+        if fk not in seen_fam:
+            seen_fam.add(fk)
+            kept_fam.append(t)
+    out["catalog"] = kept_fam
     # At most max_per_singer catalog songs per singer.
     cap, per_singer, kept = W["max_per_singer"], {}, []
     for t in out["catalog"]:
@@ -375,7 +413,7 @@ def rank(mode: str, refs: list[dict], urls: list[str], query: str, exclude: list
             per_singer[s] = per_singer.get(s, 0) + 1
         kept.append(t)
     out["catalog"] = kept
-    return {"catalog": [_item(t[3], t[4], t[0], t[5]) for t in out["catalog"]],
+    return {"catalog": [_item(t[3], t[4], t[0], t[5], fam) for t in out["catalog"]],
             "outside": [_item(t[3], None, t[0], t[5]) for t in out["outside"]],
             "ref_keys": ref_keys, "warnings": warnings}
 
