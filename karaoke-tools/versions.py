@@ -52,7 +52,10 @@ def detect_version(title: str, base_title: str = "") -> str:
     Babu" isn't a remix of itself). Karaoke noise ("with lyrics", "HD") is
     never a version."""
     t, base = _low(title), _low(base_title)
+    both = re.search(r"\b(?:fe)?male\s*(?:,|&|and|/|\+)\s*(?:fe)?male\b", t)  # "Male, Female versions"
     for version, rx in _COMPILED:
+        if both and version in ("female", "male"):
+            continue
         hits = [m.group(0) for m in rx.finditer(t)]
         if any(not (base and re.search(r"\b" + re.escape(h.strip(" ()[]|-")) + r"\b", base))
                for h in hits):
@@ -166,3 +169,95 @@ def family_out(row: dict, by_family: dict[str, list[dict]]) -> dict:
                         "label": label(m.get("version")), "status": m.get("status", ""),
                         "karaoke_url": m.get("karaoke_url", "")}
                        for m in members if m["song_id"] != row["song_id"]]}
+
+
+# --- lower / higher key tracks ------------------------------------------------------------------
+# A transposed karaoke track is the same song (same lyrics, rating, history), so
+# it is saved as a labelled backup of the song, not as a version row.
+
+PITCHES = ("lower", "higher")
+_NUM = r"([1-7])"
+_PITCH_RULES = [
+    # "-2", "(-3)", "key -1", "−2 scale", "+2" (not "Dhoom-2", "- 2019", "1080p")
+    (re.compile(r"(?<![\w.])([-\u2212+])" + _NUM + r"(?![\d.])"), None),
+    # "lower key 2", "low scale -3", "higher key +1"
+    (re.compile(r"\b(lower|low|higher|high)[\s-]*(?:key|scale|pitch)\s*[-\u2212+]?\s?" + _NUM + r"(?![\d.])"), None),
+    # "2 semitones lower", "1 scale down", "3 steps below"
+    (re.compile(_NUM + r"\s*(?:semi ?tones?|st|steps?|notes?|scales?|keys?)\s*(lower|down|below|higher|up|above)\b"), None),
+    # "lower by 2 semitones", "down 2 steps"
+    (re.compile(r"\b(lower(?:ed)?|down|higher|raised|up)\s*(?:by\s*)?" + _NUM + r"\s*(?:semi ?tones?|steps?|notes?|scales?)\b"), None),
+    (re.compile(r"\b(?:lower|low|reduced|down)[\s-]*(?:key|scale|pitch|sur)\b"), "lower"),
+    (re.compile(r"\b(?:higher|high|raised|up)[\s-]*(?:key|scale|pitch|sur)\b"), "higher"),
+    (re.compile(r"\b(?:key|scale|pitch|sur)[\s-]*(?:lowered|down|reduced)\b"), "lower"),
+    (re.compile(r"\b(?:key|scale|pitch|sur)[\s-]*(?:raised|up)\b"), "higher"),
+]
+_DOWN = {"-", "\u2212", "lower", "lowered", "low", "down", "below"}
+
+
+def detect_pitch(title: str, base_title: str = "") -> tuple[str, int | None]:
+    """("lower" | "higher" | "", semitones or None) for a karaoke video title."""
+    t = unicodedata.normalize("NFKC", title or "").lower().replace("\u2013", "-")
+    base = unicodedata.normalize("NFKC", base_title or "").lower()
+    direction, steps = "", None
+    for rx, fixed in _PITCH_RULES:
+        m = rx.search(t)
+        if not m or (m.group(0).strip() in base):
+            continue
+        if fixed:
+            direction = direction or fixed
+            continue
+        g = m.groups()
+        sign, n = (g[0], g[1]) if not g[0].isdigit() else (g[1], g[0])
+        d = "lower" if sign in _DOWN else "higher"
+        if direction and direction != d:
+            continue
+        return d, int(n)
+    return direction, steps
+
+
+def pitch_label(direction: str, steps: int | None = None) -> str:
+    if direction not in PITCHES:
+        return ""
+    word = "Lower key" if direction == "lower" else "Higher key"
+    return f"{word} {'\u2212' if direction == 'lower' else '+'}{steps}" if steps else word
+
+
+def track_label(title: str, base_title: str = "", own_version: str = "") -> str:
+    """What a saved karaoke track is, for the player tabs: "Lower key −2",
+    "Female Version", "Remix"... or "" for a plain track (or one in the song's
+    own version: an Unplugged row's tracks aren't labelled "Unplugged")."""
+    d, n = detect_pitch(title, base_title)
+    if d:
+        return pitch_label(d, n)
+    v = detect_version(title, base_title)
+    return "" if v in (ORIGINAL, norm(own_version)) else label(v)
+
+
+# karaoke_alt_labels: "<video id>:<label>;..." for the main track and the backups.
+_VID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_URL_VID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
+MAX_LABEL = 40
+
+
+def url_vid(url: str) -> str:
+    m = _URL_VID_RE.search(url or "")
+    return m.group(1) if m else ""
+
+
+def parse_labels(text) -> dict[str, str]:
+    if isinstance(text, dict):
+        items = text.items()
+    else:
+        items = [p.split(":", 1) for p in str(text or "").split(";") if ":" in p]
+    out = {}
+    for k, v in items:
+        k = str(k).strip()
+        k = k if _VID_RE.match(k) else url_vid(k)
+        v = re.sub(r"\s+", " ", str(v or "")).replace(";", ",").strip()[:MAX_LABEL]
+        if k and v:
+            out[k] = v
+    return out
+
+
+def render_labels(labels: dict[str, str]) -> str:
+    return ";".join(f"{k}:{v}" for k, v in labels.items() if k and v)

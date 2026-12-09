@@ -87,9 +87,9 @@ def read_csv(path: Path, columns: list[str]) -> list[dict]:
         raise SchemaError(f"{path.name} not found in the wiki.")
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
-        if columns == vocab.SONG_COLUMNS and reader.fieldnames in (vocab.SONG_COLUMNS_V1,
-                                                                   vocab.SONG_COLUMNS_V2):
-            raise SchemaError("songs.csv predates the version/version_of/karaoke_locked columns: "
+        if columns == vocab.SONG_COLUMNS and reader.fieldnames in (vocab.SONG_COLUMNS_V1, vocab.SONG_COLUMNS_V2,
+                                                                   vocab.SONG_COLUMNS_V3):
+            raise SchemaError("songs.csv predates some current columns (e.g. karaoke_alt_labels): "
                               "run `venv/bin/python migrate.py` once (gateway stopped).")
         if reader.fieldnames != columns:
             raise SchemaError(f"{path.name} header does not match SCHEMA.md "
@@ -109,8 +109,8 @@ def save_songs(rows: list[dict]) -> None:
 
 def migrate_songs_csv() -> dict:
     """One-time, idempotent upgrade of songs.csv to the current header: adds the
-    empty my_rating/rated_on (V1) and version/version_of/karaoke_locked (V2)
-    columns. Every other value is kept byte-for-byte (rows are re-rendered with
+    empty my_rating/rated_on (V1), version/version_of/karaoke_locked (V2) and
+    karaoke_alt_labels (V3) columns. Every other value is kept byte-for-byte (rows are re-rendered with
     the same quoting rules)."""
     with _lock:
         path = wiki_path(SONGS_REL)
@@ -122,7 +122,7 @@ def migrate_songs_csv() -> dict:
             rows = list(reader)
         if header == vocab.SONG_COLUMNS:
             return ok(migrated=False, rows=len(rows), note="Already up to date.")
-        if header not in (vocab.SONG_COLUMNS_V1, vocab.SONG_COLUMNS_V2):
+        if header not in (vocab.SONG_COLUMNS_V1, vocab.SONG_COLUMNS_V2, vocab.SONG_COLUMNS_V3):
             raise SchemaError("songs.csv header is neither an old nor the current one; "
                               "not migrating.")
         added = [c for c in vocab.SONG_COLUMNS if c not in header]
@@ -226,6 +226,12 @@ def _split_multi(value) -> list[str]:
 
 def normalize_field(col: str, value, errors: list[str], warnings: list[str]) -> str:
     """Validate and normalize one field. Appends to errors on bad input."""
+    if col == "karaoke_alt_labels":  # {video id or url: label} or "id:label;id:label"
+        import versions
+        if not isinstance(value, (dict, str)) and value is not None:
+            errors.append("karaoke_alt_labels: expected {video id: label} or 'id:label;id:label'.")
+            return ""
+        return versions.render_labels(versions.parse_labels(value))
     if isinstance(value, (list, tuple)) and col not in vocab.MULTI_ENUM_FIELDS \
             and col not in vocab.MULTI_FREE_FIELDS:
         errors.append(f"{col}: expected a single value, got a list.")
@@ -372,6 +378,11 @@ def validate_row(row: dict) -> tuple[dict, list[str], list[str]]:
         out["era"] = era if era in vocab.ERA else out["era"]
     if out["lyrics_file"] and out["lyrics_file"] != f"lyrics/{out['song_id']}.txt":
         errors.append(f"lyrics_file: must be lyrics/{out['song_id']}.txt or empty.")
+    if out["karaoke_alt_labels"]:  # only labels of the tracks the song still has
+        import versions
+        keep = {versions.url_vid(u) for u in [out["karaoke_url"]] + out["karaoke_alt_urls"].split(";")}
+        out["karaoke_alt_labels"] = versions.render_labels(
+            {k: v for k, v in versions.parse_labels(out["karaoke_alt_labels"]).items() if k in keep})
     if out["version_of"] and not out["version"]:
         errors.append("version_of: only a version row (version other than original) links to a base song.")
     if out["version_of"] and out["version_of"] == out["song_id"]:

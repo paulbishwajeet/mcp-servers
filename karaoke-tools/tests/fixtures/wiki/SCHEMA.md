@@ -57,6 +57,7 @@ This file defines the data format. Any agent or tool that reads or writes this r
 | singalong | int 1-5 | How readily a mixed Indian crowd sings along |
 | karaoke_url | url | Best YouTube karaoke link (Anil Chauhan preferred) |
 | karaoke_alt_urls | multi | Up to 3 backup links, newest first |
+| karaoke_alt_labels | text | What the main and backup tracks are, for the player tabs: `<video id>:<label>` joined with `;`, e.g. `AbCdEfGhIjK:Lower key −2`. Labels of links no longer on the row are dropped |
 | karaoke_channel | text | Channel of `karaoke_url` |
 | karaoke_locked | bool | `true` when Neel picked `karaoke_url` by hand: tools never replace it automatically (dead-link checks still report it) |
 | lyrics_file | path | `lyrics/<song_id>.txt`, empty if missing |

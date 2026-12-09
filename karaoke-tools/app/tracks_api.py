@@ -54,6 +54,7 @@ def _reanalyse(song_id: str) -> dict:
 def _row_out(row: dict) -> dict:
     return {"song_id": row["song_id"], "title": versions.display_title(row), "karaoke_url": row["karaoke_url"],
             "karaoke_alt_urls": [u for u in row["karaoke_alt_urls"].split(";") if u],
+            "karaoke_alt_labels": versions.parse_labels(row["karaoke_alt_labels"]),
             "karaoke_channel": row["karaoke_channel"], "karaoke_locked": row["karaoke_locked"] == "true",
             "duration_sec": row["duration_sec"], "version": versions.norm(row["version"]),
             "version_label": versions.label(row["version"]) if row["version"] else ""}
@@ -70,17 +71,18 @@ def _result(r: dict) -> dict:
 @router.get("")
 def get_tracks(key: str = Query(..., max_length=120), title: str = Query("", max_length=200),
                film: str = Query("", max_length=200), version: str = Query("", max_length=20),
-               refresh: bool = Query(False)):
+               pitch: str = Query("", max_length=10), refresh: bool = Query(False)):
     if _bad_key(key):
         return _fail(400, "key must be a song_id or yt:<video id>.")
     k, in_cat = _key(key)
     if not in_cat and not title.strip():
         return _fail(400, "title is required for a song outside the catalog.")
-    r = tracks.alternates(k, version or None, refresh=refresh, title=title.strip(), film=film.strip())
+    r = tracks.alternates(k, version or None, refresh=refresh, title=title.strip(), film=film.strip(), pitch=pitch)
     if not r["success"]:
         return _fail(422 if r["error_code"] == "invalid_input" else 502, r["error"])
     job = jobs.running_for(r["song"]["song_id"]) if r["song"]["song_id"] else jobs.running_for(k)
-    return {"success": True, "song": r["song"], "wanted_version": r["wanted_version"], "results": r["results"],
+    return {"success": True, "song": r["song"], "wanted_version": r["wanted_version"],
+            "wanted_pitch": r["wanted_pitch"], "results": r["results"],
             "cached": r["cached"], "searched_at": r["searched_at"], "notes": r["notes"],
             "job": {"job_id": job["job_id"], "kind": job["kind"]} if job else None}
 

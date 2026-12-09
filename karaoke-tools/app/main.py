@@ -301,7 +301,8 @@ def get_song(key: str, title: str = Query("", max_length=200), film: str = Query
     if row:
         fam = versions.family_out(row, versions.families(catalog.load_songs()))
         return {"success": True, "in_catalog": True, "row": row, "job": jobs.running_for(row["song_id"]),
-                "display_title": versions.display_title(row)} | fam
+                "display_title": versions.display_title(row),
+                "track_labels": versions.parse_labels(row["karaoke_alt_labels"])} | fam
     if not YT_KEY_RE.match(key):
         return _fail(404, "No such song in the catalog.")
     draft = {c: "" for c in vocab.SONG_COLUMNS} | {"title": title.strip(), "film": film.strip(),

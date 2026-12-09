@@ -42,7 +42,7 @@ UNDO_TTL = 24 * 3600
 ANIL = "ANIL CHAUHAN KARAOKE"
 YT_KEY_RE = re.compile(r"^yt:[A-Za-z0-9_-]{11}$")
 # What Undo restores: the links, and the numbers measured from the old track.
-TRACK_FIELDS = ("karaoke_url", "karaoke_alt_urls", "karaoke_channel", "duration_sec", "karaoke_locked",
+TRACK_FIELDS = ("karaoke_url", "karaoke_alt_urls", "karaoke_alt_labels", "karaoke_channel", "duration_sec", "karaoke_locked",
                 "bpm", "musical_key", "energy")
 
 
@@ -167,16 +167,20 @@ def _entry_item(e: dict, source: str) -> dict | None:
             "year": _year(e), "is_short": "/shorts/" in (e.get("url") or ""), "sources": [source]}
 
 
-def _queries(title: str, film: str, version: str) -> list[str]:
+PITCH_QUERIES = {"lower": ("karaoke lower key", "karaoke low scale"), "higher": ("karaoke higher key",)}
+
+
+def _queries(title: str, film: str, version: str, pitch: str = "") -> list[str]:
     qs = [f"{title} karaoke"]
     if film and film.lower() != "non-film":
         qs.append(f"{title} {film} karaoke")
     if version != versions.ORIGINAL:
         qs.append(f"{title} {version} karaoke")
+    qs += [f"{title} {q}" for q in PITCH_QUERIES.get(pitch, ())]
     return list(dict.fromkeys(qs))
 
 
-def _collect(title: str, film: str, version: str) -> tuple[list[dict], list[str]]:
+def _collect(title: str, film: str, version: str, pitch: str = "") -> tuple[list[dict], list[str]]:
     """Index matches + every search, merged by video id. Returns (items, errors)."""
     items: dict[str, dict] = {}
     for r in youtube.load_index():
@@ -186,7 +190,7 @@ def _collect(title: str, film: str, version: str) -> tuple[list[dict], list[str]
                                     "duration_sec": int(r["duration_sec"]) if r["duration_sec"].isdigit() else None,
                                     "views": None, "year": "", "is_short": False, "sources": ["index"]}
     errors = []
-    for q in _queries(title, film, version):
+    for q in _queries(title, film, version, pitch):
         try:
             entries = _search(q)
         except Exception as e:  # one failed search must not lose the others
@@ -242,8 +246,9 @@ def _target_duration(row: dict | None, items: list[dict]) -> int | None:
 
 
 def rank(items: list[dict], *, title: str, version: str, row: dict | None, rejected: set[str],
-         known: set[str], limit: int) -> list[dict]:
+         known: set[str], limit: int, pitch: str = "") -> list[dict]:
     want = versions.norm(version)
+    saved = versions.parse_labels(row["karaoke_alt_labels"]) if row else {}
     current = youtube.video_id_from_url(row["karaoke_url"]) if row and row["karaoke_url"] else ""
     backups = _vids(row)[1:] if row and row["karaoke_url"] else (_vids(row) if row else [])
     target = _target_duration(row, items)
@@ -265,12 +270,16 @@ def rank(items: list[dict], *, title: str, version: str, row: dict | None, rejec
             if it.get("is_short") or "#shorts" in low or (it["duration_sec"] and it["duration_sec"] < SHORT_SEC):
                 continue
         v = versions.detect_version(t, title)
+        p, steps = versions.detect_pitch(t, title)
         out.append(it | {"version": v, "version_label": versions.label(v),
+                         "pitch": p, "pitch_steps": steps, "label": versions.track_label(t, title),
+                         "saved_label": saved.get(vid, ""),
                          "known_channel": _is_known(it, known), "current": vid == current,
                          "backup": vid in backups, "hints": hints(t, v),
                          "embeddable": cache.embed_status(vid)})
     big = 10 ** 9
-    out.sort(key=lambda x: (not x["known_channel"], x["version"] != want,
+    # A lower-key search wants lower-key tracks first, whatever the channel.
+    out.sort(key=lambda x: (bool(pitch) and x["pitch"] != pitch, not x["known_channel"], x["version"] != want,
                             abs(x["duration_sec"] - target) // 20 if target and x["duration_sec"] else big,
                             -(x["views"] or 0), x["title"].lower()))
     out = out[:limit]
@@ -285,16 +294,22 @@ def _current_item(row: dict) -> dict:
             "channel": row["karaoke_channel"], "duration_sec": int(row["duration_sec"])
             if str(row["duration_sec"]).isdigit() else None, "views": None, "year": "", "sources": ["catalog"],
             "version": versions.norm(row["version"]), "version_label": versions.label(row["version"]),
-            "known_channel": True, "current": True, "backup": False, "hints": [],
+            "known_channel": True, "current": True, "backup": False, "hints": [], "pitch": "", "pitch_steps": None,
+            "label": "", "saved_label": versions.parse_labels(row["karaoke_alt_labels"]).get(vid, ""),
             "embeddable": cache.embed_status(vid)}
 
 
-def _cache_key(key: str, title: str, film: str, version: str) -> str:
-    return "|".join([key or "", youtube.normalize_title(title), (film or "").lower().strip(), version])
+def _cache_key(key: str, title: str, film: str, version: str, pitch: str = "") -> str:
+    return "|".join([key or "", youtube.normalize_title(title), (film or "").lower().strip(), version]
+                    + ([pitch] if pitch else []))
 
 
 def alternates(song: str, version: str | None = None, limit: int = DEFAULT_LIMIT, refresh: bool = False,
-               title: str = "", film: str = "") -> dict:
+               title: str = "", film: str = "", pitch: str = "") -> dict:
+    """pitch "lower" / "higher" also searches for transposed karaoke tracks."""
+    pitch = (pitch or "").strip().lower()
+    if pitch not in ("",) + versions.PITCHES:
+        return fail("invalid_input", "pitch must be lower, higher or empty.")
     s = resolve(song, title, film)
     if not s["success"]:
         return s
@@ -306,12 +321,12 @@ def alternates(song: str, version: str | None = None, limit: int = DEFAULT_LIMIT
         return fail("invalid_input", f"version must be one of {', '.join(vocab.VERSION)}.")
     want = versions.norm(version) if version else s["version"]
     row, key = s["row"], s["key"]
-    ckey = _cache_key(key, s["title"], s["film"], want)
+    ckey = _cache_key(key, s["title"], s["film"], want, pitch)
     hit = None if refresh else cache.alternates_get(ckey)
     errors = []
     if hit is None:
-        items, errors = _collect(s["title"], s["film"], want)
-        if len(errors) < len(_queries(s["title"], s["film"], want)):  # at least one search worked
+        items, errors = _collect(s["title"], s["film"], want, pitch)
+        if len(errors) < len(_queries(s["title"], s["film"], want, pitch)):  # at least one search worked
             hit = cache.alternates_put(ckey, items)
         else:
             hit = {"at": time.time(), "items": items}
@@ -321,7 +336,7 @@ def alternates(song: str, version: str | None = None, limit: int = DEFAULT_LIMIT
     rows = catalog.load_songs()
     rejected = rejected_ids([key, row["song_id"] if row else ""])
     results = rank(hit["items"], title=s["title"], version=want, row=row, rejected=rejected,
-                   known=known_channels(rows), limit=limit)
+                   known=known_channels(rows), limit=limit, pitch=pitch)
     for n, r in enumerate(results, 1):
         r["n"] = n
     song_out = {"key": key, "song_id": row["song_id"] if row else "", "title": s["title"],
@@ -330,8 +345,9 @@ def alternates(song: str, version: str | None = None, limit: int = DEFAULT_LIMIT
                 "film": s["film"], "version": versions.norm(row["version"]) if row else want,
                 "karaoke_url": row["karaoke_url"] if row else "",
                 "karaoke_alt_urls": [u for u in row["karaoke_alt_urls"].split(";") if u] if row else [],
-                "karaoke_locked": bool(row and row["karaoke_locked"] == "true")}
-    return ok(song=song_out, wanted_version=want, results=results, count=len(results), cached=cached,
+                "karaoke_locked": bool(row and row["karaoke_locked"] == "true"),
+                "track_labels": versions.parse_labels(row["karaoke_alt_labels"]) if row else {}}
+    return ok(song=song_out, wanted_version=want, wanted_pitch=pitch, results=results, count=len(results), cached=cached,
               searched_at=int(hit["at"]), errors=errors,
               notes=[] if not errors else ["Some searches failed; showing what the others found."])
 
@@ -396,10 +412,12 @@ def _meta(url: str, meta: dict | None) -> dict:
 
 
 def set_track(song: str, url: str, role: str = "main", meta: dict | None = None,
-              reanalyse=None) -> dict:
+              reanalyse=None, label: str | None = None) -> dict:
     """role main: ✅ Use this track. backup: ➕ Save as backup.
     reanalyse(song_id) starts a background re-analysis (the app's job pool, or
-    a process from the chat) and returns a job dict or None."""
+    a process from the chat) and returns a job dict or None.
+    label names the track in the player tabs ("Lower key −2"); None = from the
+    video title, "" = none."""
     role = (role or "main").strip().lower()
     if role not in ("main", "backup"):
         return fail("invalid_input", "role must be main or backup.")
@@ -419,6 +437,17 @@ def set_track(song: str, url: str, role: str = "main", meta: dict | None = None,
     alts = [u for u in row["karaoke_alt_urls"].split(";") if u]
     before = {k: row[k] for k in TRACK_FIELDS}
     meta = meta or {}
+    if label is None and not meta.get("title"):  # the title says what the track is
+        info = youtube.youtube_info(clean)
+        if info.get("success"):
+            meta = dict(meta, title=info.get("title", ""), channel=meta.get("channel") or info.get("channel", ""),
+                        duration_sec=meta.get("duration_sec") or info.get("duration_sec"))
+    lbl = (versions.track_label(meta.get("title") or "", row["title"], row["version"]) if label is None
+           else re.sub(r"\s+", " ", label).replace(";", ",").strip()[:versions.MAX_LABEL])
+    labels = versions.parse_labels(row["karaoke_alt_labels"])
+    labels.pop(vid, None)
+    if lbl:
+        labels[vid] = lbl
     if role == "main":
         if vid == main_vid:
             return ok(action="unchanged", song_id=sid, row=row, display_title=versions.display_title(row),
@@ -428,7 +457,8 @@ def set_track(song: str, url: str, role: str = "main", meta: dict | None = None,
         new_alts += [a for a in alts if youtube.video_id_from_url(a) != vid]
         new_alts = list(dict.fromkeys(new_alts))[:vocab.MAX_ALT_URLS]
         fields = {"karaoke_url": clean, "karaoke_alt_urls": ";".join(new_alts), "karaoke_locked": "true",
-                  "karaoke_channel": (meta.get("channel") or "")[:200]}
+                  "karaoke_channel": (meta.get("channel") or "")[:200],
+                  "karaoke_alt_labels": versions.render_labels(labels)}
         if str(meta.get("duration_sec") or "").isdigit():
             fields["duration_sec"] = int(meta["duration_sec"])
     else:
@@ -436,9 +466,10 @@ def set_track(song: str, url: str, role: str = "main", meta: dict | None = None,
             return ok(action="unchanged", song_id=sid, row=row, display_title=versions.display_title(row),
                       undo_token="", job=None, reply="That track is already saved for this song.")
         new_alts = list(dict.fromkeys([clean] + alts))[:vocab.MAX_ALT_URLS]
-        fields = {"karaoke_alt_urls": ";".join(new_alts)}
+        fields = {"karaoke_alt_urls": ";".join(new_alts), "karaoke_alt_labels": versions.render_labels(labels)}
         if not row["karaoke_url"]:  # no main track yet: a backup is better than nothing
-            fields = {"karaoke_url": clean, "karaoke_locked": "true"}
+            fields = {"karaoke_url": clean, "karaoke_locked": "true",
+                      "karaoke_alt_labels": versions.render_labels(labels)}
             role = "main"
     r = catalog.catalog_upsert({"song_id": sid} | fields)
     if not r["success"]:
@@ -459,9 +490,9 @@ def set_track(song: str, url: str, role: str = "main", meta: dict | None = None,
             except Exception as e:  # the track is saved; analysis can be re-run from Edit
                 warnings.append(f"Re-analysis not started: {e}")
     reply = (f"Saved as main track for {title} ✓" + (" · re-analysing" if job else "")) if role == "main" \
-        else f"Saved as backup for {title} ✓"
+        else f"Saved as {lbl} for {title} ✓" if lbl else f"Saved as backup for {title} ✓"
     return ok(action=role, song_id=sid, row=r["row"], display_title=title, undo_token=token,
-              job=job, warnings=warnings, reply=reply)
+              job=job, warnings=warnings, reply=reply, label=lbl)
 
 
 def reject(song: str, url: str, reason: str = "", title: str = "") -> dict:
@@ -573,3 +604,63 @@ def link_item(song: str, url: str, title: str = "") -> dict:
     out.pop("channel_key")
     out.pop("is_short")
     return ok(item=out, same_song=youtube.title_score(s["title"], it["title"]) >= SAME_SONG_SCORE)
+
+
+# --- naming tracks saved before karaoke_alt_labels ------------------------------------------------
+
+OEMBED = "https://www.youtube.com/oembed"
+
+
+def _video_title(url: str, index: dict[str, str]) -> str:
+    """The video's title: the local Anil Chauhan index, else oEmbed (one light
+    request), else yt-dlp. "" when YouTube doesn't answer."""
+    vid = youtube.video_id_from_url(url)
+    if vid in index:
+        return index[vid]
+    try:
+        import requests
+        r = requests.get(OEMBED, params={"url": youtube.watch_url(vid), "format": "json"}, timeout=10)
+        if r.status_code == 200:
+            return r.json().get("title") or ""
+    except Exception as e:  # noqa: BLE001 — fall through to yt-dlp
+        log(f"[tracks] oembed {vid}: {e!r}")
+    info = youtube.youtube_info(url)
+    return info.get("title", "") if info.get("success") else ""
+
+
+def backfill_labels(apply: bool = False, pause: float = 0.3, title_of=None) -> dict:
+    """Names for main and backup tracks saved before karaoke_alt_labels existed
+    ("Lower key −2", "Female Version"...), read from each video's title. Tracks
+    that already have a label are skipped; plain tracks stay unnamed (Backup N).
+    apply=False only reports."""
+    index = {r["video_id"]: r["title"] for r in youtube.load_index()}
+    title_of = title_of or (lambda u: _video_title(u, index))
+    rows = catalog.load_songs()
+    changes, looked, missing = [], 0, 0
+    for row in rows:
+        urls = ([row["karaoke_url"]] if row["karaoke_url"] else []) + \
+            [u for u in row["karaoke_alt_urls"].split(";") if u]
+        labels = versions.parse_labels(row["karaoke_alt_labels"])
+        new = {}
+        for u in urls:
+            vid = youtube.video_id_from_url(u)
+            if not vid or vid in labels:
+                continue
+            t = title_of(u)
+            looked += 1
+            if vid not in index and pause:
+                time.sleep(pause)
+            if not t:
+                missing += 1
+                continue
+            lbl = versions.track_label(t, row["title"], row["version"])
+            if lbl:
+                new[vid] = lbl
+        if new:
+            changes.append({"song_id": row["song_id"], "labels": new})
+    if apply:
+        for c in changes:
+            row = catalog.catalog_get(c["song_id"])["row"]
+            merged = versions.parse_labels(row["karaoke_alt_labels"]) | c["labels"]
+            catalog.catalog_upsert({"song_id": c["song_id"], "karaoke_alt_labels": merged})
+    return ok(applied=apply, looked_up=looked, no_title=missing, count=len(changes), changes=changes)

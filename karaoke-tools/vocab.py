@@ -8,14 +8,16 @@ SONG_COLUMNS = [
     "song_id", "title", "version", "version_of", "film", "year", "singers", "music_director", "lyricist",
     "language", "voice_type", "era", "bpm", "tempo_class", "musical_key", "energy",
     "duration_sec", "genre", "mood", "emotion", "theme", "situation", "singalong",
-    "karaoke_url", "karaoke_alt_urls", "karaoke_channel", "karaoke_locked", "lyrics_file",
+    "karaoke_url", "karaoke_alt_urls", "karaoke_alt_labels", "karaoke_channel", "karaoke_locked", "lyrics_file",
     "lyrics_source", "lyrics_url", "added_from", "added_on", "status",
     "my_key_change", "notes", "times_performed", "crowd_score", "my_rating", "rated_on",
     "last_performed", "confidence", "needs_review",
 ]
 # Older songs.csv headers (catalog.migrate_songs_csv upgrades them):
-# V2 = before version, version_of and karaoke_locked; V1 = before my_rating/rated_on too.
-SONG_COLUMNS_V2 = [c for c in SONG_COLUMNS if c not in ("version", "version_of", "karaoke_locked")]
+# V3 = before karaoke_alt_labels; V2 = before version, version_of and karaoke_locked too;
+# V1 = before my_rating/rated_on too.
+SONG_COLUMNS_V3 = [c for c in SONG_COLUMNS if c != "karaoke_alt_labels"]
+SONG_COLUMNS_V2 = [c for c in SONG_COLUMNS_V3 if c not in ("version", "version_of", "karaoke_locked")]
 SONG_COLUMNS_V1 = [c for c in SONG_COLUMNS_V2 if c not in ("my_rating", "rated_on")]
 
 # catalog/rejected.csv: karaoke tracks Neel marked 👎 for a song, hidden from

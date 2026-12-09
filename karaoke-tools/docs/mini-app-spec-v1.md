@@ -270,7 +270,16 @@ Two problems from real use: the karaoke track picked automatically is often poor
   - For an outside song, ✅ Use this track saves the track for its "Add to catalog" job, starting the job (status wishlist) when none is running; a job already running switches to it when it finishes.
 - **Paste a link** row at the bottom: a YouTube link found elsewhere becomes a result with the same three actions (replaces pasting it into Edit).
 - A track typed into ✎ Edit counts as hand-picked too (`karaoke_locked`).
-- **Backups** in the player header when `karaoke_alt_urls` isn't empty: **Karaoke · Backup 1 · Backup 2 · Original**.
+- **Backups** in the player header when `karaoke_alt_urls` isn't empty: **Karaoke · Backup 1 · Backup 2 · Original**. **[changed 2026-12-09]** Tabs are named for what the track is (below).
+
+### 5C.1b Lower key tracks and named tabs **[added 2026-12-09]**
+- A **Lower key** filter chip (All · Same version · Unplugged · Remix · **Lower key** · Other). Unplugged, Remix and Lower key each run their own extra search when tapped (`"<title> unplugged karaoke"`, `"<title> karaoke lower key"` + `"<title> karaoke low scale"`), merged into the list; the chip shows matches at once and "searching…" until it's done.
+- `versions.detect_pitch(title)` reads transposed tracks from titles: "Lower Key", "Low Scale", "Scale Lowered/Down", "-2", "(-3) scale", "key −1", "lower key 2", "2 semitones lower" (and the higher-key forms). Each result carries `pitch`, `pitch_steps` and a `label` ("Lower key −2").
+- Decision (Neel): **a lower-key track is the same song**, not a version: **➕ Save as Lower key −2** saves it as a named backup of the song (same lyrics, rating, history). ✅ Use this track works as before.
+- **Named tracks:** new column `karaoke_alt_labels` (`<video id>:<label>;…`) names the main and backup tracks: lower/higher key, or the version the video's title names ("Unplugged" saved as a backup before versions existed). Set from the video title when saved (`karaoke_set_track(label=…)` overrides); labels of links no longer on the row are dropped.
+- **Player tabs:** **Karaoke · Lower key −2 · Backup 1 · Remix · Unplugged · Original**. Unnamed backups stay "Backup N"; a named main track shows "Karaoke · Lower key −2"; two tracks with one name become "Unplugged", "Unplugged 2".
+- **Versions as tabs (Neel's decision):** the song's version rows that have a karaoke track get a tab too (from the base song, "Remix"; from a version, "Original karaoke"), playing that row's track. They stay separate songs for ratings, suggestions and events. A video that is both a backup and a version's track shows once, as the version tab. Saving a new version adds its tab at once.
+- `migrate.py` adds the column; `migrate.py --labels [--apply]` names tracks saved earlier from their YouTube titles (index, else oEmbed). Live dry run: 873 links looked up, 142 songs named (Unplugged 93, Male Version 26, Lower key 27, Remix 7, Higher key 1).
 - **Locked tracks are sticky:** `catalog_upsert` keeps a locked `karaoke_url` unless the call passes `karaoke_locked` too; `karaoke_find` lists locked rows of that title (`locked`); `check_links` still reports a locked track that died (`locked: true`).
 
 ### 5C.2 Versions are their own rows

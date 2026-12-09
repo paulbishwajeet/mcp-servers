@@ -88,6 +88,7 @@ TITLES = [
     ("Chaiyya Chaiyya DJ Mix Karaoke Track", "remix"),
     ("Tere Bina UNPLUGGED KARAOKE", "unplugged"),
     ("Hawayein Karaoke | Arijit Singh | Jab Harry Met Sejal", "original"),
+    ("From D# (-4) scale | Pal Pal Dil Ke Paas | Karaoke | Male, Female version", "original"),
     ("Mera Dil Bhi Kitna Pagal Hai (Female) Karaoke", "female"),
 ]
 
@@ -188,7 +189,7 @@ def test_migration_adds_columns_and_moves_title_suffixes(wiki):
     path.write_text(catalog.render_csv(old, rows, vocab.NUMERIC_COLUMNS))
     with pytest.raises(Exception, match="migrate.py"):
         catalog.load_songs()
-    assert catalog.migrate_songs_csv()["added_columns"] == ["version", "version_of", "karaoke_locked"]
+    assert catalog.migrate_songs_csv()["added_columns"] == ["version", "version_of", "karaoke_alt_labels", "karaoke_locked"]
     dry = catalog.migrate_versions(apply=False)
     assert dry["count"] == 2 and catalog.catalog_get("tum-se-hi-unplugged-2007")["row"]["version"] == ""
     done = catalog.migrate_versions(apply=True)
@@ -535,3 +536,115 @@ def test_feedback_has_relations():
     rows = [{"reference_key": "a", "song_key": "b"}]
     assert feedback.has_relations("a", rows) and feedback.has_relations("b", rows)
     assert not feedback.has_relations("c", rows)
+
+
+# --- lower key tracks and track labels ---------------------------------------------------------
+
+PITCH_TITLES = [
+    ("Pal Pal Dil Ke Paas Karaoke Lower Key", ("lower", None)),
+    ("Pal Pal Dil Ke Paas Karaoke Low Scale with Lyrics", ("lower", None)),
+    ("Pal Pal Dil Ke Paas Karaoke -2 Scale", ("lower", 2)),
+    ("Pal Pal Dil Ke Paas Karaoke (-3)", ("lower", 3)),
+    ("Pal Pal Dil Ke Paas karaoke | key −1", ("lower", 1)),
+    ("Pal Pal Dil Ke Paas Karaoke 2 Semitones Lower", ("lower", 2)),
+    ("Pal Pal Dil Ke Paas Karaoke Lower Key -2 Semitone", ("lower", 2)),
+    ("Pal Pal Dil Ke Paas Karaoke lowered by 2 steps", ("lower", 2)),
+    ("Pal Pal Dil Ke Paas Karaoke in low pitch", ("lower", None)),
+    ("Pal Pal Dil Ke Paas Karaoke +2 Higher Key", ("higher", 2)),
+    ("Pal Pal Dil Ke Paas Karaoke High Scale", ("higher", None)),
+    ("Pal Pal Dil Ke Paas Karaoke Lyrics Scale Lowered", ("lower", None)),
+    ("Lag Ja Gale Karaoke with lyrics | Scale Down Karaoke", ("lower", None)),
+    ("Lag ja gale lower key 2 karaoke singing track", ("lower", 2)),
+    ("From D# (-4) scale | Pal Pal Dil Ke Paas | Karaoke", ("lower", 4)),
+    ("Tum hi ho | karaoke from A minor scale | +4 scale", ("higher", 4)),
+    ("Lag Ja Gale Karaoke with lyrics | Original Scale", ("", None)),
+    ("Pal Pal Dil Ke Paas Karaoke - 2019", ("", None)),
+    ("Dhoom-2 Karaoke", ("", None)),
+    ("Kal Ho Naa Ho Karaoke 1080p HD", ("", None)),
+    ("Pal Pal Dil Ke Paas Karaoke | Blackmail (1973)", ("", None)),
+]
+
+
+@pytest.mark.parametrize("title,want", PITCH_TITLES)
+def test_detect_pitch(title, want):
+    assert versions.detect_pitch(title, "Pal Pal Dil Ke Paas") == want
+
+
+def test_track_label():
+    assert versions.track_label("Pal Pal Dil Ke Paas Karaoke -2 Scale", "Pal Pal Dil Ke Paas") == "Lower key −2"
+    assert versions.track_label("Pal Pal Dil Ke Paas Karaoke Low Scale") == "Lower key"
+    assert versions.track_label("Pal Pal Dil Ke Paas Remix Karaoke") == "Remix"
+    assert versions.track_label("Pal Pal Dil Ke Paas Karaoke HD") == ""
+    assert versions.track_label("Pal Pal Dil Ke Paas Unplugged Karaoke", "", "unplugged") == ""
+    assert versions.track_label("Pal Pal Dil Ke Paas Unplugged Lower Key", "", "unplugged") == "Lower key"
+    assert versions.parse_labels("abcdefghijk:Lower key −2;bad:x;;zzzzzzzzzzz:") == {"abcdefghijk": "Lower key −2"}
+    assert versions.parse_labels({url(1): "Female"}) == {vid(1): "Female"}
+
+
+def test_lower_key_track_saved_as_named_backup(pal):
+    r = tracks.set_track(pal, url(71), "backup", {"title": "Pal Pal Dil Ke Paas Karaoke -2 Scale"})
+    assert r["success"] and r["label"] == "Lower key −2"
+    assert r["reply"] == "Saved as Lower key −2 for Pal Pal Dil Ke Paas ✓"
+    assert versions.parse_labels(r["row"]["karaoke_alt_labels"]) == {vid(71): "Lower key −2"}
+    # promoted to main and back: the name travels with the video
+    r = tracks.set_track(pal, url(71), "main", {"title": "x", "channel": "X", "duration_sec": 300}, label=None)
+    assert versions.parse_labels(r["row"]["karaoke_alt_labels"]) == {}  # "x" says nothing: label dropped
+    r = tracks.set_track(pal, url(72), "main", {"title": "Pal Pal Dil Ke Paas Low Scale Karaoke", "channel": "X",
+                                                 "duration_sec": 300})
+    assert versions.parse_labels(r["row"]["karaoke_alt_labels"]) == {vid(72): "Lower key"}
+    tracks.set_track(pal, url(73), "backup", {"title": "plain"}, label="My favourite")
+    labels = versions.parse_labels(catalog.catalog_get(pal)["row"]["karaoke_alt_labels"])
+    assert labels == {vid(72): "Lower key", vid(73): "My favourite"}
+    # Undo restores the labels too
+    assert tracks.undo(r["undo_token"])["row"]["karaoke_alt_labels"] == ""
+
+
+def test_labels_of_removed_links_are_dropped(pal):
+    tracks.set_track(pal, url(74), "backup", {"title": "Pal Pal Dil Ke Paas Karaoke Lower Key"})
+    r = catalog.catalog_upsert({"song_id": pal, "karaoke_alt_urls": []})
+    assert r["success"] and r["row"]["karaoke_alt_labels"] == ""
+    bad = catalog.catalog_upsert({"song_id": pal, "karaoke_alt_labels": ["x"]})
+    assert not bad["success"]
+
+
+def test_alternates_lower_key_search(pal, search):
+    search.results["*"] = [entry(81, "Pal Pal Dil Ke Paas Karaoke"),
+                           entry(82, "Pal Pal Dil Ke Paas Karaoke Lower Key -2", views=10),
+                           entry(83, "Pal Pal Dil Ke Paas Karaoke", views=99)]
+    tracks.set_track(pal, url(83), "backup", {"title": "Pal Pal Dil Ke Paas Karaoke"}, label="Clean audio")
+    r = tracks.alternates(pal, pitch="lower")
+    assert r["wanted_pitch"] == "lower"
+    assert "Pal Pal Dil Ke Paas karaoke lower key" in search.calls
+    assert "Pal Pal Dil Ke Paas karaoke low scale" in search.calls
+    by = {x["video_id"]: x for x in r["results"]}
+    assert (by[vid(82)]["pitch"], by[vid(82)]["pitch_steps"], by[vid(82)]["label"]) == ("lower", 2, "Lower key −2")
+    assert by[vid(83)]["saved_label"] == "Clean audio" and by[vid(83)]["backup"]
+    others = [x["video_id"] for x in r["results"] if not x["known_channel"]]
+    assert others[0] == vid(82)
+    assert not tracks.alternates(pal, pitch="sideways")["success"]
+
+
+def test_tracks_api_pitch_and_labels(client, pal, search):
+    search.results["*"] = [entry(91, "Pal Pal Dil Ke Paas Karaoke Low Scale")]
+    g = client.get(f"/api/tracks?key={pal}&pitch=lower", headers=HEADERS).json()
+    assert g["wanted_pitch"] == "lower" and any(x["pitch"] == "lower" for x in g["results"])
+    b = client.post("/api/tracks/backup", json={"key": pal, "url": url(91), "channel": "S", "duration_sec": 300,
+                                                 "video_title": "Pal Pal Dil Ke Paas Karaoke Low Scale"},
+                    headers=HEADERS).json()
+    assert b["reply"].startswith("Saved as Lower key") and b["row"]["karaoke_alt_labels"] == {vid(91): "Lower key"}
+    s = client.get(f"/api/song/{pal}", headers=HEADERS).json()
+    assert s["track_labels"] == {vid(91): "Lower key"}
+
+
+def test_backfill_labels(pal):
+    catalog.catalog_upsert({"song_id": pal, "karaoke_alt_urls": [url(1), url(2)],
+                            "karaoke_alt_labels": {vid(2): "Mine"}})
+    titles = {url(1): "Pal Pal Dil Ke Paas Karaoke Low Scale", url(2): "whatever",
+              PAL: "Pal Pal Dil Ke Paas Karaoke"}
+    dry = tracks.backfill_labels(title_of=lambda u: titles.get(u, ""), pause=0)
+    assert dry["count"] == 1 and dry["changes"] == [{"song_id": pal, "labels": {vid(1): "Lower key"}}]
+    assert dry["looked_up"] == 2  # main + the unnamed backup; "Mine" kept
+    assert catalog.catalog_get(pal)["row"]["karaoke_alt_labels"] == f"{vid(2)}:Mine"
+    tracks.backfill_labels(apply=True, title_of=lambda u: titles.get(u, ""), pause=0)
+    assert versions.parse_labels(catalog.catalog_get(pal)["row"]["karaoke_alt_labels"]) == \
+        {vid(2): "Mine", vid(1): "Lower key"}

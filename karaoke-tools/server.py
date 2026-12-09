@@ -215,32 +215,38 @@ def karaoke_find(title: str, film: str = "", singers: str = "", max_results: int
 
 
 @tool
-def karaoke_alternates(song: str, version: str = "", limit: int = 12, refresh: bool = False) -> dict:
+def karaoke_alternates(song: str, version: str = "", limit: int = 12, refresh: bool = False,
+                       pitch: str = "") -> dict:
     """Other karaoke tracks for a song, ranked, for "find a better track for X".
 
     song: song_id, title, or "<title> unplugged" (then that version is wanted).
     version: original, unplugged, remix, reprise, lofi, female, male, sad, live,
-    mashup or cover (default: the song's own). Searches the Anil Chauhan index,
+    mashup or cover (default: the song's own). pitch: "lower" (or "higher")
+    also searches "<title> karaoke lower key / low scale" and ranks transposed
+    tracks first, for "a lower key track for X". Searches the Anil Chauhan index,
     "<title> karaoke", "<title> <film> karaoke" and "<title> <version> karaoke";
     drops other songs, jukeboxes, > 15 min, shorts and tracks Neel rejected.
     Ranked: known good channels (Anil Chauhan, channels Neel saved tracks from),
     then the wanted version, then duration close to the song's, then views.
     Cached 24 h per song (refresh=true searches again). Returns {song, results:
     [{n, url, title, channel, duration_sec, views, year, version, version_label,
+    pitch, pitch_steps, label ("Lower key −2", "Remix", ""), saved_label,
     known_channel, current, backup, hints, embeddable}]}. To try them in the app
     use open_app(view="tracks", seed=song)."""
-    return tracks.alternates(song, version or None, limit, refresh)
+    return tracks.alternates(song, version or None, limit, refresh, pitch=pitch)
 
 
 @tool
-def karaoke_set_track(song: str, url: str, role: str = "main") -> dict:
+def karaoke_set_track(song: str, url: str, role: str = "main", label: str = "") -> dict:
     """Save a karaoke track for a catalog song. role main: it becomes
     karaoke_url, the old one moves to the front of karaoke_alt_urls (max 3),
     karaoke_channel and duration_sec update, karaoke_locked=true, and bpm/key/
     energy are re-measured in the background; if my_key_change is set a
     "check key" review row is logged. role backup: added to karaoke_alt_urls
-    only. Returns {reply, row, undo_token}."""
-    return tracks.set_track(song, url, role, None, reanalyse=_spawn_reanalyse)
+    only. A lower-key track is the same song: save it as a backup. label names
+    the track in the player tabs ("Lower key −2"); empty = read from the video
+    title (karaoke_alt_labels). Returns {reply, row, label, undo_token}."""
+    return tracks.set_track(song, url, role, None, reanalyse=_spawn_reanalyse, label=label or None)
 
 
 def _spawn_reanalyse(song_id: str) -> dict:

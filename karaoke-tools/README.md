@@ -120,7 +120,7 @@ enforces each one:
 | `challenge.py` | Daily practice challenge: picking, `challenges/<date>.json`, the chat message, settings, the launchd plist |
 | `challenge_job.py` | What launchd runs daily (`send`); also `install` (write + load the job) and `plist` |
 | `launchd/com.bishpaul.karaoke-app.plist` | Keeps the app server running |
-| `migrate.py` | songs.csv upgrade (adds `my_rating`, `rated_on`, then `version`, `version_of`, `karaoke_locked`); `--versions [--apply]` moves old "(Unplugged)" title suffixes into `version` |
+| `migrate.py` | songs.csv upgrade (adds `my_rating`, `rated_on`, then `version`, `version_of`, `karaoke_locked`, then `karaoke_alt_labels`); `--versions [--apply]` moves old "(Unplugged)" title suffixes into `version`; `--labels [--apply]` names saved tracks |
 | `common.py` | Env config, result shape, path and URL checks |
 | `try_tool.py` | CLI: run any tool outside MCP |
 
@@ -770,11 +770,13 @@ Session state lives in `STATE_ROOT`, outside the repo.
 
 **Upgrading an existing wiki:** stop the gateway, then run
 `WIKI_ROOT=… venv/bin/python migrate.py` once. It adds the empty `my_rating`,
-`rated_on`, `version`, `version_of` and `karaoke_locked` columns and changes
+`rated_on`, `version`, `version_of`, `karaoke_alt_labels` and `karaoke_locked` columns and changes
 nothing else; running it again does nothing. Until then, catalog tools return
 `schema_mismatch` with this hint. Then `migrate.py --versions` lists the rows
 whose title still carries a version ("Tum Se Hi (Unplugged)") and
-`migrate.py --versions --apply` moves it into `version`/`version_of` (see
+`migrate.py --versions --apply` moves it into `version`/`version_of`, and
+`migrate.py --labels --apply` names tracks saved earlier ("Lower key −2",
+"Unplugged") from their YouTube titles (network, a few minutes) (see
 [Alternate tracks and versions](#alternate-tracks-and-versions)).
 
 ## Mini App
@@ -929,7 +931,7 @@ id per app open) groups activity for the close summary.
 | `GET /karaoke/find?title=&film=` | karaoke candidates for the edit sheet |
 | `GET /embeddable?url=` | oEmbed check (false = embedding blocked) |
 | `GET /original?title=&film=` | the original video, for the player's Original tab |
-| `GET /tracks?key=&title=&film=&version=&refresh=` | 🔄 alternate karaoke tracks for a song (`title` needed for `yt:` keys) |
+| `GET /tracks?key=&title=&film=&version=&pitch=&refresh=` | 🔄 alternate karaoke tracks for a song (`title` needed for `yt:` keys) |
 | `POST /tracks/use` · `/tracks/backup` · `/tracks/version` | `{key, url, channel, duration_sec, title, film, version}` → `{reply, undo_token, job_id, row}`; an outside song starts (or feeds) its add job |
 | `POST /tracks/reject` · `/tracks/unreject` · `/tracks/undo` · `/tracks/link` | 👎 Bad track · its Undo · Undo of Use/backup `{token}` · a pasted link as a result row |
 | `GET /tracks/resolve?ref=` | the song for `open_app(view="tracks")` |
@@ -1133,8 +1135,18 @@ A result in another version offers **➕ Save as Unplugged version** instead.
 header shows **Karaoke · Backup 1 · Backup 2 · Original** once a song has
 backups.
 
+**Lower key tracks and named tabs.** The **Lower key** filter searches
+`"<title> karaoke lower key"` and `"<title> karaoke low scale"` (Unplugged and
+Remix run their own searches the same way). `versions.detect_pitch` reads
+"Low Scale", "Scale Lowered", "-2", "(-3) scale", "lower key 2", "2 semitones
+lower"... A lower-key track is the same song, so **➕ Save as Lower key −2**
+saves it as a backup with that name in `karaoke_alt_labels`. The player tabs
+are named for what each track is: **Karaoke · Lower key −2 · Backup 1 · Remix
+· Unplugged · Original**, where Remix / Unplugged are the song's version rows
+(their own karaoke tracks, one tap away; still separate songs).
+
 **Chat tools:**
-- **`karaoke_alternates(song, version="", limit=12, refresh=false)`**: the
+- **`karaoke_alternates(song, version="", limit=12, refresh=false, pitch="")`**: the
   ranked list (song = song_id, title, or "<title> unplugged"). Sources: the
   Anil Chauhan index plus `"<title> karaoke"`, `"<title> <film> karaoke"` and
   `"<title> <version> karaoke"` (the `karaoke_find` search, no downloads).
@@ -1142,8 +1154,10 @@ backups.
   Ranked: known channels (Anil Chauhan + channels of saved tracks), the
   wanted version, duration within 20 s steps of the song's, views. Searches
   are cached 24 h per song.
-- **`karaoke_set_track(song, url, role="main"|"backup")`**: as the buttons;
-  returns `undo_token` (the app's Undo).
+- **`karaoke_set_track(song, url, role="main"|"backup", label="")`**: as the
+  buttons; the track's name comes from its YouTube title unless `label` is
+  given; returns `label` and `undo_token` (the app's Undo). `pitch="lower"` on
+  `karaoke_alternates` asks for lower-key tracks first.
 - **`karaoke_reject(song, url, reason="")`**: hide a video for that song
   (`catalog/rejected.csv`).
 - **`open_app(view="tracks", seed=<song>)`**: the player with the sheet open.
