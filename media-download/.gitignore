@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+
+# Downloaded media never belongs in git.
+*.mp4
+*.wav
+
+# Facebook session cookies are credentials -- never commit them.
+cookies*.txt
