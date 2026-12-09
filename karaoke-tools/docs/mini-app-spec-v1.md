@@ -54,7 +54,7 @@ Two sections, **From your catalog** and **YouTube Mix (not in catalog)**, each 1
 
 | Element | Behaviour |
 |---|---|
-| **Title** (link) | Plays the song inside the app (§4.3). **[added]** A small second line under the title: film · year · singer, plus a status badge (ready / practicing / wishlist) for catalog songs. A small ↗ after the title means the video is known not to play inside the app: the tap opens YouTube straight away. |
+| **Title** (link) | Plays the song inside the app (§4.3). **[added]** A small second line under the title: film · year · singer, plus a status badge (ready / practicing / wishlist) for catalog songs. **[changed 2026-12-09]** The tap always opens the player, even for a video known not to play inside the app, so 🔄 Find other tracks is always reachable (the player shows the Open in YouTube fallback). |
 | **Energy** | 1–5 shown as a small bar or chip. **[added]** Plus a tempo label (slow / medium / fast). |
 | **Like** ♥ | Toggle (§4.4). |
 | **Favourite / rating** | Shows the current rating, e.g. ⭐8. Tap opens a 1–10 wheel picker (§4.5). |
@@ -71,7 +71,7 @@ Songs play **inside the app**. The same player is used everywhere a song appears
 - **Karaoke first:** the title plays the **karaoke track** (per the decision in §4.1). **[added]** An **Original** tab plays the original song video.
 - **[added] Mini player:** ▾ shrinks the player to a bar at the bottom, and the song keeps playing while you like, rate or scroll the list behind it. ⤢ opens it again; ✕ stops it.
 - **[added] Open in YouTube** is always visible in the overlay. It uses Telegram's `openLink`, so Telegram opens the YouTube app or the browser; the Mini App itself never navigates away.
-- **[added] Automatic fallback:** when the player reports an error (100 removed/private, 101 or 150 embedding disabled, 153 no referrer) or isn't ready within ~8 seconds, the player is replaced by "This video can't play inside the app" and a big **Open in YouTube** button. The server's oEmbed check (401/403) triggers the same fallback. Videos that fail with 100/101/150 or oEmbed are remembered on the phone for 30 days, so next time their rows show a small ↗ and open YouTube straight away. A timeout or a referrer problem isn't remembered, because it's about the network or page, not the video.
+- **[added] Automatic fallback:** when the player reports an error (100 removed/private, 101 or 150 embedding disabled, 153 no referrer) or isn't ready within ~8 seconds, the player is replaced by "This video can't play inside the app" and a big **Open in YouTube** button. The server's oEmbed check (401/403) triggers the same fallback. Videos that fail with 100/101/150 or oEmbed are remembered on the phone for 30 days, so next time the player shows the fallback at once (rows still open the player, never YouTube directly). A timeout or a referrer problem isn't remembered, because it's about the network or page, not the video.
 - **[added] Webview details:** the page sends `Referrer-Policy: strict-origin-when-cross-origin` (YouTube rejects embeds with no referrer, error 153). On error 153 the player retries once on `youtube-nocookie.com`, and keeps using that host if it works. The embed uses `playsinline=1`, `rel=0`, `modestbranding=1` and `origin=<APP_URL>`, with `allow="autoplay; encrypted-media; fullscreen; picture-in-picture"`. Playback starts only from your tap (no autoplay).
 - Playback pauses when the overlay closes or Telegram goes to the background.
 

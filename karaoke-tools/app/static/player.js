@@ -3,7 +3,7 @@
    (tests/js/player.test.js).
 
    - A video that reports error 100 (removed/private), 101 or 150 (embedding
-     disabled) is remembered per video, so its rows open YouTube straight away.
+     disabled) is remembered per video, so the player shows its fallback at once.
    - Error 153 means YouTube got no referrer: retry once on the
      youtube-nocookie.com host (and keep using it if that works).
    - Any other error, or no "ready" within READY_TIMEOUT_MS, shows the fallback

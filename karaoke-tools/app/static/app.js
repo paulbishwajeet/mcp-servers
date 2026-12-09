@@ -766,15 +766,13 @@ function openYouTube(url) {
 function primaryUrl(it) { return it.karaoke_url || it.video_url || ""; }
 function blocked(url) { return !!url && embedCache.has(KG.videoId(url)); }
 
-// The song title link used in every list: plays in the app, or opens YouTube
-// straight away (↗) when we already know the video can't play embedded.
+// The song title link used in every list: always opens the in-app player, even for a
+// video known not to embed (the player then offers Open in YouTube and Find other tracks).
 function titleLink(v, it) {
-  const url = primaryUrl(it);
-  const ext = blocked(url) && (!it.video_url || it.video_url === url || blocked(it.video_url));
   return el("a", { class: "title", href: "#", onclick: (e) => {
     e.preventDefault();
-    if (ext) openYouTube(url); else openPlayer(it, v);
-  } }, it.title, ext ? el("span", { class: "ext", title: "Opens in YouTube" }, " ↗") : null);
+    openPlayer(it, v);
+  } }, it.title);
 }
 
 function openPlayer(it, v, opts = {}) {
