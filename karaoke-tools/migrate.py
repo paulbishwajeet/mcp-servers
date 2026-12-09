@@ -31,7 +31,13 @@ def main(argv: list[str]) -> int:
             result = {"header": result, "versions": catalog.migrate_versions(apply="--apply" in argv)}
         elif "--labels" in argv:
             import tracks
-            result = {"header": result, "labels": tracks.backfill_labels(apply="--apply" in argv)}
+            import logging
+
+            import youtube
+            youtube._StderrLogger.warning = lambda self, msg: None  # yt-dlp format/signature noise: titles still come
+            logging.getLogger("yt_dlp").setLevel(logging.ERROR)
+            result = {"header": result, "labels": tracks.backfill_labels(
+                apply="--apply" in argv, progress=lambda m: print(m, file=sys.stderr, flush=True))}
     except SchemaError as e:
         print(json.dumps({"success": False, "error": str(e)}))
         return 1

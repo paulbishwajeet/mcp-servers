@@ -628,16 +628,18 @@ def _video_title(url: str, index: dict[str, str]) -> str:
     return info.get("title", "") if info.get("success") else ""
 
 
-def backfill_labels(apply: bool = False, pause: float = 0.3, title_of=None) -> dict:
+def backfill_labels(apply: bool = False, pause: float = 0.3, title_of=None, progress=None) -> dict:
     """Names for main and backup tracks saved before karaoke_alt_labels existed
     ("Lower key −2", "Female Version"...), read from each video's title. Tracks
     that already have a label are skipped; plain tracks stay unnamed (Backup N).
-    apply=False only reports."""
+    apply=False only reports. With apply, each song is saved as soon as it's
+    looked up, so an interrupted run keeps what it did and a re-run continues."""
     index = {r["video_id"]: r["title"] for r in youtube.load_index()}
     title_of = title_of or (lambda u: _video_title(u, index))
     rows = catalog.load_songs()
-    changes, looked, missing = [], 0, 0
-    for row in rows:
+    todo = [r for r in rows if r["karaoke_url"] or r["karaoke_alt_urls"]]
+    changes, failed, looked, missing = [], [], 0, 0
+    for i, row in enumerate(todo, 1):
         urls = ([row["karaoke_url"]] if row["karaoke_url"] else []) + \
             [u for u in row["karaoke_alt_urls"].split(";") if u]
         labels = versions.parse_labels(row["karaoke_alt_labels"])
@@ -658,9 +660,13 @@ def backfill_labels(apply: bool = False, pause: float = 0.3, title_of=None) -> d
                 new[vid] = lbl
         if new:
             changes.append({"song_id": row["song_id"], "labels": new})
-    if apply:
-        for c in changes:
-            row = catalog.catalog_get(c["song_id"])["row"]
-            merged = versions.parse_labels(row["karaoke_alt_labels"]) | c["labels"]
-            catalog.catalog_upsert({"song_id": c["song_id"], "karaoke_alt_labels": merged})
-    return ok(applied=apply, looked_up=looked, no_title=missing, count=len(changes), changes=changes)
+            if apply:
+                cur = catalog.catalog_get(row["song_id"])["row"]
+                r = catalog.catalog_upsert({"song_id": row["song_id"], "karaoke_alt_labels":
+                                            versions.parse_labels(cur["karaoke_alt_labels"]) | new})
+                if not r["success"]:
+                    failed.append({"song_id": row["song_id"], "error": r["error"]})
+        if progress and (i % 25 == 0 or i == len(todo)):
+            progress(f"{i}/{len(todo)} songs, {len(changes)} named")
+    return ok(applied=apply, looked_up=looked, no_title=missing, count=len(changes), changes=changes,
+              failed=failed)
